@@ -129,9 +129,9 @@ static String _interpstr(SL::DataInterpolation p_interp) {
 		case SL::INTERPOLATION_FLAT:
 			return "flat ";
 		case SL::INTERPOLATION_SMOOTH:
-			return "";
 		case SL::INTERPOLATION_DEFAULT:
-			return "";
+			// Never extrapolate beyond the triangle with MSAA. Without MSAA this changes nothing.
+			return "centroid ";
 	}
 	return "";
 }

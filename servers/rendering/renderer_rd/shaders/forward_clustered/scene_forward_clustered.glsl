@@ -899,18 +899,20 @@ layout(early_fragment_tests) in;
 #endif
 #endif // TEXTURE_STREAMING
 
-layout(location = 0) in vec3 vertex_interp;
+// With MSAA, a pixel that a triangle covers only in part may have its center outside of it. Values extrapolated to there
+// grow without bounds on thin triangles, and glow turns one such pixel into a white blob. Centroid stays inside.
+layout(location = 0) centroid in vec3 vertex_interp;
 
 #ifdef NORMAL_USED
-layout(location = 1) in vec3 normal_interp;
+layout(location = 1) centroid in vec3 normal_interp;
 #endif
 
 #if defined(COLOR_USED)
-layout(location = 2) in vec4 color_interp;
+layout(location = 2) centroid in vec4 color_interp;
 #endif
 
 #ifdef UV_USED
-layout(location = 3) in vec2 uv_interp;
+layout(location = 3) centroid in vec2 uv_interp;
 #endif
 
 #include "../scene_forward_streaming_inc.glsl"
@@ -920,12 +922,12 @@ float streaming_lod = 32.0; // Defaults to value past the coursest quality.
 #endif
 
 #if defined(UV2_USED) || defined(USE_LIGHTMAP)
-layout(location = 4) in vec2 uv2_interp;
+layout(location = 4) centroid in vec2 uv2_interp;
 #endif
 
 #ifdef TANGENT_USED
-layout(location = 5) in vec3 tangent_interp;
-layout(location = 6) in vec3 binormal_interp;
+layout(location = 5) centroid in vec3 tangent_interp;
+layout(location = 6) centroid in vec3 binormal_interp;
 #endif
 
 #ifdef MOTION_VECTORS
@@ -965,8 +967,8 @@ ivec2 multiview_uv(ivec2 uv) {
 }
 #endif // !USE_MULTIVIEW
 #if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && defined(USE_VERTEX_LIGHTING)
-layout(location = 12) in vec4 diffuse_light_interp;
-layout(location = 13) in vec4 specular_light_interp;
+layout(location = 12) centroid in vec4 diffuse_light_interp;
+layout(location = 13) centroid in vec4 specular_light_interp;
 #endif
 
 #if defined(POINT_SIZE_USED) && defined(POINT_COORD_USED)
