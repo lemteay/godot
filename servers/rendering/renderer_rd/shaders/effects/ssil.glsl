@@ -208,7 +208,7 @@ void SSIL_tap_inner(const int p_quality_level, inout vec3 r_color_sum, inout flo
 
 	r_obscurance_sum += obscurance * weight;
 
-	vec3 sample_color = textureLod(last_frame, reprojected_sampling_uv, 5.0).rgb;
+	vec3 sample_color = textureLod(last_frame, reprojected_sampling_uv, 0.0).rgb;
 	// Reduce impact of fireflies by tonemapping before averaging: http://graphicrants.blogspot.com/2013/12/tone-mapping.html
 	sample_color /= (1.0 + dot(sample_color, vec3(0.299, 0.587, 0.114)));
 	r_color_sum += sample_color * obscurance * weight * mix(1.0, smoothstep(0.0, 0.1, -dot(sample_normal, normalize(hit_delta))), params.normal_rejection_amount);
