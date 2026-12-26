@@ -1037,9 +1037,16 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 			update_dirty_skys();
 		}
 
-		if (shader_data->uses_time && p_render_data->scene_data->time - sky->prev_time > 0.00001) {
-			sky->prev_time = p_render_data->scene_data->time;
-			sky->reflection.dirty = true;
+		if (shader_data->uses_time) {
+			// Keep the visible sky running at the display rate. For automatic
+			// skies with slow cloud drift only the filtered environment lighting
+			// can reuse the previous octmap. Explicit realtime stays realtime.
+			const double time = p_render_data->scene_data->time;
+			const double interval = sky->mode == RSE::SKY_MODE_AUTOMATIC && sky_mode == RSE::SKY_MODE_REALTIME ? 1.0 / 30.0 : 0.00001;
+			if (time < sky->prev_time || time - sky->prev_time >= interval) {
+				sky->prev_time = time;
+				sky->reflection.dirty = true;
+			}
 			RenderingServerDefault::redraw_request();
 		}
 

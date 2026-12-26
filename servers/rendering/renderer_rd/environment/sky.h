@@ -287,7 +287,7 @@ public:
 		// State to track when radiance octmap needs updating.
 		SkyMaterialData *prev_material_data = nullptr;
 		Vector3 prev_position;
-		float prev_time;
+		double prev_time = 0.0;
 		float prev_fog_aerial_perspective = 0.0;
 		Color prev_fog_light_color;
 		float prev_fog_sun_scatter = 0.0;
