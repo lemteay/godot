@@ -69,6 +69,8 @@ void main() {
 #extension GL_KHR_shader_subgroup_arithmetic : enable
 #extension GL_KHR_shader_subgroup_vote : enable
 
+#include "cluster_data_inc.glsl"
+
 // On Apple platforms, gl_HelperInvocation (simd_is_helper_thread()) is unreliable with MSAA, causing rendering artifacts.
 // Setting this to false will disable the helper invocation check.
 layout(constant_id = 0) const bool sc_use_helper_check = true;
@@ -120,7 +122,7 @@ void main() {
 	//find the current element in the depth usage list and mark the current depth as used
 	float unit_depth = depth_interp * state.inv_z_far;
 
-	uint z_bit = clamp(uint(floor(unit_depth * 32.0)), 0, 31);
+	uint z_bit = cluster_depth_slice(unit_depth);
 
 	uint z_write_offset = cluster_offset + state.cluster_depth_offset + element_index;
 	uint z_write_bit = 1 << z_bit;
