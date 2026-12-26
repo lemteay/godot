@@ -81,12 +81,10 @@ void main() {
 
 #ifdef MODE_MIPMAP
 
+	// A bilinear sample at the center of each 2x2 footprint averages all four
+	// texels. Use the source dimensions to preserve alignment for odd sizes.
 	ivec2 base_pos = (pos + params.section.xy) << 1;
-	vec4 color = texelFetch(source_color, base_pos, 0);
-	color += texelFetch(source_color, base_pos + ivec2(0, 1), 0);
-	color += texelFetch(source_color, base_pos + ivec2(1, 0), 0);
-	color += texelFetch(source_color, base_pos + ivec2(1, 1), 0);
-	color /= 4.0;
+	vec4 color = textureLod(source_color, vec2(base_pos + 1) / vec2(textureSize(source_color, 0)), 0.0);
 	color = mix(color, vec4(100.0, 100.0, 100.0, 1.0), isinf(color));
 	color = mix(color, vec4(100.0, 100.0, 100.0, 1.0), isnan(color));
 
@@ -149,11 +147,12 @@ void main() {
 	color_bottom += local_cache[read_index - 4 + 16] * kernel[4];
 #endif // MODE_GLOW
 
-	// rotate samples to take advantage of cache coherency
-	uint write_index = gl_LocalInvocationID.y * 2 + gl_LocalInvocationID.x * 16;
+	// Keep adjacent lanes on consecutive vec4s in both passes. Transposing
+	// into columns with a stride of 16 causes shared-memory bank conflicts.
+	uint write_index = gl_LocalInvocationID.y * 16 + gl_LocalInvocationID.x;
 
 	temp_cache[write_index] = color_top;
-	temp_cache[write_index + 1] = color_bottom;
+	temp_cache[write_index + 8] = color_bottom;
 
 	memoryBarrierShared();
 	barrier();
@@ -164,19 +163,19 @@ void main() {
 	}
 
 	// Vertical pass
-	uint index = gl_LocalInvocationID.y + gl_LocalInvocationID.x * 16 + 4;
+	uint index = (gl_LocalInvocationID.y + 4) * 8 + gl_LocalInvocationID.x;
 	vec4 color = vec4(0.0);
 
 	color += temp_cache[index] * kernel[0];
-	color += temp_cache[index + 1] * kernel[1];
-	color += temp_cache[index + 2] * kernel[2];
-	color += temp_cache[index + 3] * kernel[3];
-	color += temp_cache[index - 1] * kernel[1];
-	color += temp_cache[index - 2] * kernel[2];
-	color += temp_cache[index - 3] * kernel[3];
+	color += temp_cache[index + 8] * kernel[1];
+	color += temp_cache[index + 16] * kernel[2];
+	color += temp_cache[index + 24] * kernel[3];
+	color += temp_cache[index - 8] * kernel[1];
+	color += temp_cache[index - 16] * kernel[2];
+	color += temp_cache[index - 24] * kernel[3];
 #ifdef MODE_GLOW
-	color += temp_cache[index + 4] * kernel[4];
-	color += temp_cache[index - 4] * kernel[4];
+	color += temp_cache[index + 32] * kernel[4];
+	color += temp_cache[index - 32] * kernel[4];
 #endif // MODE_GLOW
 
 #ifdef MODE_GLOW

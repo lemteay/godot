@@ -394,12 +394,14 @@ void SSEffects::allocate_last_frame_buffer(Ref<RenderSceneBuffersRD> p_render_bu
 	uint32_t mipmaps = 1;
 	uint32_t view_count = p_render_buffers->get_view_count();
 
-	if (!p_use_ssil && p_use_ssr && ssr_half_size) {
-		last_frame_size /= 2;
+	// SSIL only samples the 1/32 mip. Without SSR we can downsample the
+	// internal texture directly, skipping a full-resolution RGBA16F copy.
+	if ((p_use_ssil && !p_use_ssr) || (!p_use_ssil && p_use_ssr && ssr_half_size)) {
+		last_frame_size = (last_frame_size / 2).maxi(1);
 	}
 
 	if (p_use_ssil) {
-		mipmaps = 6;
+		mipmaps = MIN(p_use_ssr ? 6 : 5, Image::get_image_required_mipmaps(last_frame_size.x, last_frame_size.y, Image::FORMAT_RGBAH) + 1);
 	}
 
 	bool should_create = true;
@@ -713,10 +715,7 @@ void SSEffects::gather_ssil(RD::ComputeListID p_compute_list, const RID *p_ssil_
 }
 
 void SSEffects::ssil_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSILRenderBuffers &p_ssil_buffers, const SSILSettings &p_settings) {
-	if (p_ssil_buffers.half_size != ssil_half_size) {
-		p_render_buffers->clear_context(RB_SCOPE_SSIL);
-	}
-
+	const bool size_changed = p_ssil_buffers.half_size != ssil_half_size;
 	p_ssil_buffers.half_size = ssil_half_size;
 	if (p_ssil_buffers.half_size) {
 		p_ssil_buffers.buffer_width = (p_settings.full_screen_size.x + 3) / 4;
@@ -734,12 +733,20 @@ void SSEffects::ssil_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers
 	Size2i full_size = Size2i(p_ssil_buffers.buffer_width, p_ssil_buffers.buffer_height);
 	Size2i half_size = Size2i(p_ssil_buffers.half_buffer_width, p_ssil_buffers.half_buffer_height);
 
+	// The simple interleavers only average linearly filtered slices. Average
+	// them at their own resolution and let the lighting pass filter once.
+	// The smart variant needs the full-resolution pixel parity and edges.
+	const Size2i final_size = ssil_quality <= RSE::ENV_SSIL_QUALITY_LOW ? full_size : p_settings.full_screen_size;
+	if (size_changed || (p_render_buffers->has_texture(RB_SCOPE_SSIL, RB_FINAL) && p_render_buffers->get_texture_slice_size(RB_SCOPE_SSIL, RB_FINAL, 0) != final_size)) {
+		p_render_buffers->clear_context(RB_SCOPE_SSIL);
+	}
+
 	// We create our intermediate and final results as render buffers.
 	// These are automatically cached and cleaned up when our viewport resizes
 	// or when our viewport gets destroyed.
 
 	if (!p_render_buffers->has_texture(RB_SCOPE_SSIL, RB_FINAL)) { // We don't strictly have to check if it exists but we only want to clear it when we create it...
-		RID final = p_render_buffers->create_texture(RB_SCOPE_SSIL, RB_FINAL, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT);
+		RID final = p_render_buffers->create_texture(RB_SCOPE_SSIL, RB_FINAL, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT, RD::TEXTURE_SAMPLES_1, final_size);
 		RD::get_singleton()->texture_clear(final, Color(0, 0, 0, 0), 0, 1, 0, view_count);
 	}
 
@@ -762,7 +769,8 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 	RD::get_singleton()->draw_command_begin_label("Process Screen-Space Indirect Lighting");
 
 	// Obtain our (cached) buffer slices for the view we are rendering.
-	RID last_frame = p_render_buffers->get_texture_slice(RB_SCOPE_SSLF, RB_LAST_FRAME, p_view, 0, 1, 6);
+	const uint32_t last_mip = p_render_buffers->get_texture_format(RB_SCOPE_SSLF, RB_LAST_FRAME).mipmaps - 1;
+	RID last_frame = p_render_buffers->get_texture_slice(RB_SCOPE_SSLF, RB_LAST_FRAME, p_view, last_mip);
 	RID deinterleaved = p_render_buffers->get_texture_slice(RB_SCOPE_SSIL, RB_DEINTERLEAVED, p_view * 4, 0, 4, 1);
 	RID deinterleaved_pong = p_render_buffers->get_texture_slice(RB_SCOPE_SSIL, RB_DEINTERLEAVED_PONG, 4 * p_view, 0, 4, 1);
 	RID edges = p_render_buffers->get_texture_slice(RB_SCOPE_SSIL, RB_EDGES, 4 * p_view, 0, 4, 1);
@@ -1031,8 +1039,9 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 	{
 		RD::get_singleton()->draw_command_begin_label("Interleave Buffers");
 		ssil.interleave_push_constant.inv_sharpness = 1.0 - p_settings.sharpness;
-		ssil.interleave_push_constant.pixel_size[0] = 1.0 / p_settings.full_screen_size.x;
-		ssil.interleave_push_constant.pixel_size[1] = 1.0 / p_settings.full_screen_size.y;
+		const Size2i final_size = p_render_buffers->get_texture_slice_size(RB_SCOPE_SSIL, RB_FINAL, 0);
+		ssil.interleave_push_constant.pixel_size[0] = 1.0 / final_size.x;
+		ssil.interleave_push_constant.pixel_size[1] = 1.0 / final_size.y;
 		ssil.interleave_push_constant.size_modifier = uint32_t(ssil_half_size ? 4 : 2);
 
 		int interleave_pipeline = SSIL_INTERLEAVE_HALF;
@@ -1063,7 +1072,7 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &ssil.interleave_push_constant, sizeof(SSILInterleavePushConstant));
 
-		RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_settings.full_screen_size.x, p_settings.full_screen_size.y, 1);
+		RD::get_singleton()->compute_list_dispatch_threads(compute_list, final_size.x, final_size.y, 1);
 		RD::get_singleton()->draw_command_end_label(); // Interleave
 	}
 
