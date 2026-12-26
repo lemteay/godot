@@ -65,6 +65,10 @@ void RectifyHistory(
 {
     FfxFloat32 fScaleFactorInfluence = ffxMin(20.0f, ffxPow(FfxFloat32(1.0f / length(DownscaleFactor().x * DownscaleFactor().y)), 3.0f));
 
+#ifdef FFX_FSR2_OPTION_GODOT_MIN_HISTORY_BOX_SCALE
+    fScaleFactorInfluence = ffxMax(fScaleFactorInfluence, FFX_FSR2_OPTION_GODOT_MIN_HISTORY_BOX_SCALE);
+#endif
+
     const FfxFloat32 fVecolityFactor = ffxSaturate(params.fHrVelocity / 20.0f);
     const FfxFloat32 fBoxScaleT = ffxMax(params.fDepthClipFactor, ffxMax(params.fAccumulationMask, fVecolityFactor));
     FfxFloat32 fBoxScale = ffxLerp(fScaleFactorInfluence, 1.0f, fBoxScaleT);
