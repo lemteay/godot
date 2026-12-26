@@ -488,6 +488,14 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	float light_length = length(light_rel_vec);
 	half omni_attenuation = get_omni_attenuation(light_length, omni_lights.data[idx].inv_radius, omni_lights.data[idx].attenuation);
 
+#if !defined(LIGHT_CODE_USED) && !defined(LIGHT_TRANSMITTANCE_USED) && !defined(LIGHT_RIM_USED)
+	// Cluster masks are conservative. The built-in BRDF contributes nothing
+	// outside the radius, so skip shadow, projector and light setup as well.
+	if (omni_attenuation <= HALF_FLT_MIN) {
+		return;
+	}
+#endif
+
 	// Compute size.
 	half size = half(0.0);
 	if (sc_use_light_soft_shadows() && omni_lights.data[idx].size > 0.0) {

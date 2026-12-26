@@ -361,7 +361,7 @@ void main() {
 		}
 	}
 
-	uint cluster_z = uint(clamp((abs(view_pos.z) / params.z_far) * 32.0, 0.0, 31.0));
+	uint cluster_z = cluster_depth_slice(abs(view_pos.z) / params.z_far);
 
 	vec3 total_light = vec3(0.0);
 

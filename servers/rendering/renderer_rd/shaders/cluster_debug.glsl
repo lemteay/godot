@@ -4,6 +4,8 @@
 
 #VERSION_DEFINES
 
+#include "cluster_data_inc.glsl"
+
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 const vec3 usage_gradient[33] = vec3[]( // 1 (none) + 32
@@ -87,7 +89,7 @@ void main() {
 	}
 	depth /= params.z_far;
 
-	uint slice = uint(clamp(floor(depth * 32.0), 0.0, 31.0));
+	uint slice = cluster_depth_slice(depth);
 	uint slice_minmax = cluster_data.data[offset + params.max_cluster_element_count_div_32 + slice];
 	uint item_min = slice_minmax & 0xFFFF;
 	uint item_max = slice_minmax >> 16;
