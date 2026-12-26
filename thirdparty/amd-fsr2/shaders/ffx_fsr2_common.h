@@ -48,7 +48,11 @@ FFX_STATIC const FfxFloat32 fReconstructedDepthBilinearWeightThreshold = 0.01f;
 
 // Accumulation
 FFX_STATIC const FfxFloat32 fUpsampleLanczosWeightScale = 1.0f / 12.0f;
+#ifdef FFX_FSR2_OPTION_GODOT_MAX_ACCUMULATION
+FFX_STATIC const FfxFloat32 fMaxAccumulationLanczosWeight = FFX_FSR2_OPTION_GODOT_MAX_ACCUMULATION;
+#else
 FFX_STATIC const FfxFloat32 fMaxAccumulationLanczosWeight = 1.0f;
+#endif
 FFX_STATIC const FfxFloat32 fAverageLanczosWeightPerFrame = 0.74f * fUpsampleLanczosWeightScale; // Average lanczos weight for jitter accumulated samples
 FFX_STATIC const FfxFloat32 fAccumulationMaxOnMotion = 3.0f * fUpsampleLanczosWeightScale;
 

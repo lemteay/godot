@@ -528,7 +528,11 @@ FSR2Effect::FSR2Effect() {
 			"\n#define FFX_FSR2_OPTION_HDR_COLOR_INPUT 1\n"
 			"\n#define FFX_FSR2_OPTION_INVERTED_DEPTH 1\n"
 			"\n#define FFX_FSR2_OPTION_GODOT_REACTIVE_MASK_CLAMP 1\n"
-			"\n#define FFX_FSR2_OPTION_GODOT_DERIVE_INVALID_MOTION_VECTORS 1\n";
+			"\n#define FFX_FSR2_OPTION_GODOT_DERIVE_INVALID_MOTION_VECTORS 1\n"
+			// At native resolution FSR2 clamps the history so tightly that thin geometry (grass) shimmers with the jitter.
+			// More of either is calmer still, but light that moves leaves a longer trail.
+			"\n#define FFX_FSR2_OPTION_GODOT_MIN_HISTORY_BOX_SCALE 4.0f\n"
+			"\n#define FFX_FSR2_OPTION_GODOT_MAX_ACCUMULATION 2.0f\n";
 
 	Vector<String> modes_single;
 	modes_single.push_back("");
