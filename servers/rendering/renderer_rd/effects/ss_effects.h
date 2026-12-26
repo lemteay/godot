@@ -97,6 +97,9 @@ public:
 	void downsample_depth(Ref<RenderSceneBuffersRD> p_render_buffers, uint32_t p_view, const Projection &p_projection);
 
 	/* SSIL */
+	bool can_use_geometry_normals() const {
+		return ssil_half_size && ssil_quality <= RSE::ENV_SSIL_QUALITY_LOW && ssao_half_size && ssao_quality <= RSE::ENV_SSAO_QUALITY_MEDIUM;
+	}
 	void ssil_set_quality(RSE::EnvironmentSSILQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to);
 
 	struct SSILRenderBuffers {
