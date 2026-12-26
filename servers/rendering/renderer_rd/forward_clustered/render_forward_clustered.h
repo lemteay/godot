@@ -721,6 +721,23 @@ private:
 			sorter.sort(elements.ptr(), elements.size());
 		}
 
+		struct SortByLayer {
+			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurfaceDataCache *A, const GeometryInstanceSurfaceDataCache *B) const {
+				if (A->sort.priority != B->sort.priority) {
+					return A->sort.priority < B->sort.priority;
+				}
+				if (A->sort.depth_layer != B->sort.depth_layer) {
+					return A->sort.depth_layer < B->sort.depth_layer;
+				}
+				return SortByKey()(A, B);
+			}
+		};
+
+		void sort_by_layer() {
+			SortArray<GeometryInstanceSurfaceDataCache *, SortByLayer> sorter;
+			sorter.sort(elements.ptr(), elements.size());
+		}
+
 		void sort_by_key_range(uint32_t p_from, uint32_t p_size) {
 			SortArray<GeometryInstanceSurfaceDataCache *, SortByKey> sorter;
 			sorter.sort(elements.ptr() + p_from, p_size);

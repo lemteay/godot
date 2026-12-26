@@ -813,6 +813,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.renames["SPECULAR_LIGHT"] = "specular_light_highp";
 
 		actions.usage_defines["NORMAL"] = "#define NORMAL_USED\n";
+		actions.usage_defines["FRONT_FACING"] = "#define FRONT_FACING_USED\n";
 		actions.usage_defines["TANGENT"] = "#define TANGENT_USED\n";
 		actions.usage_defines["BINORMAL"] = "@TANGENT";
 		actions.usage_defines["RIM"] = "#define LIGHT_RIM_USED\n";

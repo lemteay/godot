@@ -3112,7 +3112,28 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 
 #ifdef MODE_RENDER_NORMAL_ROUGHNESS
-	normal_roughness_output_buffer = vec4(encode24(normal) * 0.5 + 0.5, roughness);
+	// Specialization drops unused material lookups while preserving fragment
+	// side effects such as discard and depth writes. Keep authored cutout
+	// normals and explicit back-face handling (e.g. two-sided grass).
+#if !defined(ALPHA_SCISSOR_USED) && !defined(ALPHA_HASH_USED) && !defined(USE_OPAQUE_PREPASS) && !defined(FRONT_FACING_USED)
+	if (sc_use_geometry_normals()) {
+#ifdef SKIP_TRANSFORM_USED
+		// Displaced terrain can start as a flat grid with vertical normals.
+		vec3 surface_normal = normalize(cross(dFdy(vertex_interp), dFdx(vertex_interp)));
+#else
+		vec3 surface_normal = normalize(normal_interp);
+#ifdef DO_SIDE_CHECK
+		if (!gl_FrontFacing) {
+			surface_normal = -surface_normal;
+		}
+#endif
+#endif
+		normal_roughness_output_buffer = vec4(surface_normal * 0.5 + 0.5, 1.0);
+	} else
+#endif
+	{
+		normal_roughness_output_buffer = vec4(encode24(normal) * 0.5 + 0.5, roughness);
+	}
 
 	// We encode the dynamic static into roughness.
 	// Values over 0.5 are dynamic, under 0.5 are static.

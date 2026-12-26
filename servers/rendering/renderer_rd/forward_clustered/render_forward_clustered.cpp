@@ -954,7 +954,8 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 
 	Plane near_plane = Plane(-p_render_data->scene_data->cam_transform.basis.get_column(Vector3::AXIS_Z), p_render_data->scene_data->cam_transform.origin);
 	near_plane.d += p_render_data->scene_data->cam_projection.get_z_near();
-	float z_max = p_render_data->scene_data->cam_projection.get_z_far() - p_render_data->scene_data->cam_projection.get_z_near();
+	const float z_max = MAX(p_render_data->scene_data->cam_projection.get_z_far() - p_render_data->scene_data->cam_projection.get_z_near(), CMP_EPSILON);
+	const bool use_distance_bands = p_render_list == RENDER_LIST_OPAQUE && !p_render_data->scene_data->cam_orthogonal;
 
 	RenderList *rl = &render_list[p_render_list];
 	_update_dirty_geometry_instances();
@@ -985,7 +986,14 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			}
 			inst->depth = p_render_data->scene_data->cam_transform.origin.distance_to(center) - inst->sorting_offset;
 		}
-		uint32_t depth_layer = CLAMP(int(inst->depth * 16 / z_max), 0, 15);
+		// Group nearby opaque surfaces front to back while still batching by
+		// material inside each band. A linear layer can cover the whole map.
+		uint32_t depth_layer;
+		if (use_distance_bands) {
+			depth_layer = MIN(uint32_t(Math::log2(1.0f + MAX(inst->depth, 0.0f) * (1023.0f / z_max))), 15u);
+		} else {
+			depth_layer = CLAMP(int(inst->depth * 16 / z_max), 0, 15);
+		}
 
 		uint32_t flags = inst->base_flags; //fill flags if appropriate
 
@@ -1160,7 +1168,13 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 				bool force_alpha = false;
 #endif
 
-				if (fade_alpha < FADE_ALPHA_PASS_THRESHOLD) {
+				// A cutout writes alpha = 1 after the scissor/hash test. Sending
+				// fading foliage to the blended pass only bypasses the depth
+				// prepass and shades every overlapping layer of leaves.
+				const bool cutout_lod = (flags & INSTANCE_DATA_FLAG_MULTIMESH) && !(flags & INSTANCE_DATA_FLAG_PARTICLES) &&
+						(inst->fade_far || inst->fade_near) && inst->force_alpha == 1.0f && inst->parent_fade_alpha == 1.0f &&
+						(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE) && surf->shader->uses_alpha_clip;
+				if (fade_alpha < FADE_ALPHA_PASS_THRESHOLD && !cutout_lod) {
 					force_alpha = true;
 				}
 
@@ -1996,8 +2010,13 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	_update_render_base_uniform_set();
 
 	_fill_render_list(RENDER_LIST_OPAQUE, p_render_data, PASS_MODE_COLOR, using_sdfgi, using_sdfgi || using_voxelgi, using_motion_pass);
-	render_list[RENDER_LIST_OPAQUE].sort_by_key();
-	render_list[RENDER_LIST_MOTION].sort_by_key();
+	if (p_render_data->scene_data->cam_orthogonal || scene_state.used_opaque_stencil) {
+		render_list[RENDER_LIST_OPAQUE].sort_by_key();
+		render_list[RENDER_LIST_MOTION].sort_by_key();
+	} else {
+		render_list[RENDER_LIST_OPAQUE].sort_by_layer();
+		render_list[RENDER_LIST_MOTION].sort_by_layer();
+	}
 	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
 
 	int *render_info = p_render_data->render_info ? p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE] : (int *)nullptr;
@@ -2222,6 +2241,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		bool finish_depth = using_ssao || using_ssil || using_sdfgi || using_voxelgi || ce_pre_opaque_resolved_depth || ce_post_opaque_resolved_depth;
 		RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, depth_pass_mode, 0, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
+		// Half-resolution AO and indirect lighting only need surface orientation.
+		// Retain the full material prepass for consumers of detailed normals or roughness.
+		render_list_params.base_specialization.use_geometry_normals = depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS &&
+				(using_ssao || using_ssil) && ss_effects->can_use_geometry_normals() &&
+				!using_ssr && !using_sscs && !using_sdfgi && !ce_needs_normal_roughness &&
+				!scene_state.used_normal_texture && get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
 		_render_list_with_draw_list(&render_list_params, depth_framebuffer, RD::DrawFlags(needs_pre_resolve ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_ALL), depth_pass_clear, 0.0f, 0u, p_render_data->render_region);
 
 		RD::get_singleton()->draw_command_end_label();
@@ -2989,10 +3014,16 @@ void RenderForwardClustered::_render_shadow_process() {
 
 	//render shadows one after the other, so this can be done un-barriered and the driver can optimize (as well as allow us to run compute at the same time)
 
+	// Only alpha coverage is needed in shadow maps. Use mip-filtered
+	// coverage for oblique foliage cards and retain anisotropy for color.
+	RendererRD::MaterialStorage::Samplers shadow_samplers = RendererRD::MaterialStorage::get_singleton()->samplers_rd_get_default();
+	for (int i = 0; i < RSE::CANVAS_ITEM_TEXTURE_REPEAT_MAX; i++) {
+		shadow_samplers.rids[RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC][i] = shadow_samplers.rids[RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS][i];
+	}
 	for (uint32_t i = 0; i < scene_state.shadow_passes.size(); i++) {
 		//render passes need to be configured after instance buffer is done, since they need the latest version
 		SceneState::ShadowPass &shadow_pass = scene_state.shadow_passes[i];
-		shadow_pass.rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_SECONDARY, nullptr, false, RID(), RendererRD::MaterialStorage::get_singleton()->samplers_rd_get_default(), shadow_pass.uniform_buffer_index, false);
+		shadow_pass.rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_SECONDARY, nullptr, false, RID(), shadow_samplers, shadow_pass.uniform_buffer_index, false);
 	}
 
 	RD::get_singleton()->draw_command_end_label();
