@@ -76,11 +76,31 @@ FfxFloat32 ComputeDepthClip(FfxFloat32x2 fUvSample, FfxFloat32 fCurrentDepthSamp
     return (fWeightSum > 0) ? ffxSaturate(1.0f - fDepth / fWeightSum) : 0.0f;
 }
 
+#if defined(FFX_FSR2_OPTION_GODOT_MOTION_TILE) && FFX_FSR2_OPTION_LOW_RESOLUTION_MOTION_VECTORS
+// Godot reconstructs missing motion vectors from depth. Share those projections
+// across the 3x3 neighborhoods, including one texel of border on each side.
+const int motionPitch = FFX_FSR2_THREAD_GROUP_WIDTH + 2;
+const int motionCount = motionPitch * (FFX_FSR2_THREAD_GROUP_HEIGHT + 2);
+shared vec2 motionTile[motionCount];
+#endif
+
 FfxFloat32 ComputeMotionDivergence(FfxInt32x2 iPxPos, FfxInt32x2 iPxInputMotionVectorSize)
 {
     FfxFloat32 minconvergence = 1.0f;
 
+#if defined(FFX_FSR2_OPTION_GODOT_MOTION_TILE) && FFX_FSR2_OPTION_LOW_RESOLUTION_MOTION_VECTORS
+    ivec2 local = ivec2(gl_LocalInvocationID.xy) + 1;
+    ivec2 origin = iPxPos - local;
+    for (int i = int(gl_LocalInvocationIndex); i < motionCount; i += FFX_FSR2_THREAD_GROUP_WIDTH * FFX_FSR2_THREAD_GROUP_HEIGHT) {
+        ivec2 pos = origin + ivec2(i % motionPitch, i / motionPitch);
+        motionTile[i] = LoadInputMotionVector(clamp(pos, ivec2(0), iPxInputMotionVectorSize - 1));
+    }
+    barrier();
+    int center = local.y * motionPitch + local.x;
+    vec2 fMotionVectorNucleus = motionTile[center];
+#else
     FfxFloat32x2 fMotionVectorNucleus = LoadInputMotionVector(iPxPos);
+#endif
     FfxFloat32 fNucleusVelocityLr = length(fMotionVectorNucleus * RenderSize());
     FfxFloat32 fMaxVelocityUv = length(fMotionVectorNucleus);
 
@@ -90,9 +110,12 @@ FfxFloat32 ComputeMotionDivergence(FfxInt32x2 iPxPos, FfxInt32x2 iPxInputMotionV
         for (FfxInt32 y = -1; y <= 1; ++y) {
             for (FfxInt32 x = -1; x <= 1; ++x) {
 
+#if defined(FFX_FSR2_OPTION_GODOT_MOTION_TILE) && FFX_FSR2_OPTION_LOW_RESOLUTION_MOTION_VECTORS
+                vec2 fMotionVector = motionTile[center + y * motionPitch + x];
+#else
                 FfxInt32x2 sp = ClampLoad(iPxPos, FfxInt32x2(x, y), iPxInputMotionVectorSize);
-
                 FfxFloat32x2 fMotionVector = LoadInputMotionVector(sp);
+#endif
                 FfxFloat32 fVelocityUv = length(fMotionVector);
 
                 fMaxVelocityUv = ffxMax(fVelocityUv, fMaxVelocityUv);
