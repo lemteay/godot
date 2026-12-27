@@ -504,6 +504,17 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		size = max(half(1.0) - size, half(0.0));
 	}
 
+	vec3 light_rel_vec_norm = light_rel_vec / light_length;
+#if !defined(LIGHT_CODE_USED) && !defined(LIGHT_TRANSMITTANCE_USED) && !defined(LIGHT_RIM_USED) && \
+		!defined(LIGHT_BACKLIGHT_USED) && !defined(LIGHT_CLEARCOAT_USED) && !defined(USE_SHADOW_TO_OPACITY) && \
+		!defined(DIFFUSE_LAMBERT_WRAP) && !defined(DIFFUSE_TOON) && !defined(SPECULAR_TOON)
+	// Both built-in lobes are multiplied by clamped N.L. Include the
+	// apparent light size, just as light_compute does for soft lights.
+	if (size + dot(normal, hvec3(light_rel_vec_norm)) <= half(0.0)) {
+		return;
+	}
+#endif
+
 	half shadow = half(1.0);
 #ifndef SHADOWS_DISABLED
 	// Omni light shadow.
@@ -736,7 +747,6 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		}
 	}
 
-	vec3 light_rel_vec_norm = light_rel_vec / light_length;
 	light_compute(normal, hvec3(light_rel_vec_norm), eye_vec, size, hvec3(color), false, omni_attenuation * shadow, f0, roughness, metallic, half(omni_lights.data[idx].specular_amount), albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 			backlight,
