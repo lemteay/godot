@@ -2300,8 +2300,14 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	_pre_opaque_render(p_render_data, using_ssao, using_ssil, using_ssr, using_sscs, using_sdfgi || using_voxelgi, normal_roughness_views, voxel_gi_views);
 
 	if (current_cluster_builder) {
+		// Specialize on presence, never on the number of objects in view.
+		// Empty lists then cost neither a cluster lookup nor a subgroup reduction.
+		base_specialization.cluster_has_omni_light = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_OMNI_LIGHT) != 0;
+		base_specialization.cluster_has_spot_light = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_SPOT_LIGHT) != 0;
 		base_specialization.cluster_has_area_light = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_AREA_LIGHT) != 0;
+		base_specialization.cluster_has_reflection_probe = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_REFLECTION_PROBE) != 0;
 	}
+	base_specialization.has_directional_light = p_render_data->directional_light_count != 0;
 
 	RENDER_TIMESTAMP("Render Opaque Pass");
 

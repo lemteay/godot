@@ -131,6 +131,10 @@ public:
 				uint32_t use_lightmap_specular : 1;
 				uint32_t material_feedback : 1;
 				uint32_t use_geometry_normals : 1;
+				uint32_t cluster_has_omni_light : 1;
+				uint32_t cluster_has_spot_light : 1;
+				uint32_t cluster_has_reflection_probe : 1;
+				uint32_t has_directional_light : 1;
 			};
 		};
 

@@ -551,7 +551,7 @@ void vertex_shader(vec3 vertex_input,
 	uint cluster_offset = (implementation_data.cluster_width * cluster_pos.y + cluster_pos.x) * (implementation_data.max_cluster_element_count_div_32 + 32);
 	uint cluster_z = cluster_depth_slice(-vertex_interp.z / scene_data.z_far);
 
-	{ //omni lights
+	if (sc_cluster_has_omni_light()) {
 
 		uint cluster_omni_offset = cluster_offset;
 
@@ -586,7 +586,7 @@ void vertex_shader(vec3 vertex_input,
 		}
 	}
 
-	{ //spot lights
+	if (sc_cluster_has_spot_light()) {
 		uint cluster_spot_offset = cluster_offset + implementation_data.cluster_type_size;
 
 		uint item_min;
@@ -2103,7 +2103,7 @@ void fragment_shader(in SceneData scene_data) {
 		ao_light_affect = mix(ao_light_affect, max(ao_light_affect, implementation_data.ssao_light_affect), implementation_data.ssao_ao_affect);
 	}
 
-	{ // process reflections
+	if (sc_cluster_has_reflection_probe()) {
 
 		vec4 reflection_accum = vec4(0.0, 0.0, 0.0, 0.0);
 		vec4 ambient_accum = vec4(0.0, 0.0, 0.0, 0.0);
@@ -2370,8 +2370,7 @@ void fragment_shader(in SceneData scene_data) {
 	direct_specular_light += specular_light_interp.rgb * f0;
 #endif
 
-	{ // Directional light.
-
+	if (sc_has_directional_light()) {
 		// Do shadow and lighting in two passes to reduce register pressure.
 #ifndef SHADOWS_DISABLED
 		uint shadow0 = 0;
@@ -2788,7 +2787,7 @@ void fragment_shader(in SceneData scene_data) {
 	}
 
 #ifndef USE_VERTEX_LIGHTING
-	{ //omni lights
+	if (sc_cluster_has_omni_light()) {
 
 		uint cluster_omni_offset = cluster_offset;
 
@@ -2849,7 +2848,7 @@ void fragment_shader(in SceneData scene_data) {
 		}
 	}
 
-	{ //spot lights
+	if (sc_cluster_has_spot_light()) {
 
 		uint cluster_spot_offset = cluster_offset + implementation_data.cluster_type_size;
 
