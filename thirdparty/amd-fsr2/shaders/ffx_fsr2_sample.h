@@ -241,10 +241,18 @@ FFX_MIN16_F4 Lanczos2_UseLUT(FFX_MIN16_F4 fColor0, FFX_MIN16_F4 fColor1, FFX_MIN
 
 FfxFloat32x4 Lanczos2(FfxFloat32x4 fColor0, FfxFloat32x4 fColor1, FfxFloat32x4 fColor2, FfxFloat32x4 fColor3, FfxFloat32 t)
 {
-    FfxFloat32 fWeight0 = Lanczos2(-1.f - t);
-    FfxFloat32 fWeight1 = Lanczos2(-0.f - t);
-    FfxFloat32 fWeight2 = Lanczos2(+1.f - t);
-    FfxFloat32 fWeight3 = Lanczos2(+2.f - t);
+    // For fractional t, the four taps are at distances 1+t, t, 1-t, 2-t.
+    // Factor sin(pi*t) = 2*s*c out of the two sinc terms. Evaluating c
+    // from 1-t keeps precision near the right endpoint of the filter.
+    const FfxFloat32 halfPi = 1.5707963267948966f;
+    FfxFloat32 u = 1.0f - t;
+    FfxFloat32 s = sin(halfPi * t);
+    FfxFloat32 c = sin(halfPi * u);
+    FfxFloat32 scale = (1.0f / (halfPi * halfPi)) * s * c;
+    FfxFloat32 fWeight0 = -scale * c / ((1.0f + t) * (1.0f + t));
+    FfxFloat32 fWeight1 = t < FSR2_EPSILON ? 1.0f : scale * s / (t * t);
+    FfxFloat32 fWeight2 = u < FSR2_EPSILON ? 1.0f : scale * c / (u * u);
+    FfxFloat32 fWeight3 = -scale * s / ((1.0f + u) * (1.0f + u));
     return (fWeight0 * fColor0 + fWeight1 * fColor1 + fWeight2 * fColor2 + fWeight3 * fColor3) / (fWeight0 + fWeight1 + fWeight2 + fWeight3);
 }
 
