@@ -243,21 +243,6 @@ float get_omni_attenuation(float dist, float inv_range, float decay) {
 	return nd * pow(max(dist, 0.0001), -decay);
 }
 
-void cluster_get_item_range(uint p_offset, out uint item_min, out uint item_max, out uint item_from, out uint item_to) {
-	uint item_min_max = cluster_buffer.data[p_offset];
-	item_min = item_min_max & 0xFFFF;
-	item_max = item_min_max >> 16;
-
-	item_from = item_min >> 5;
-	item_to = (item_max == 0) ? 0 : ((item_max - 1) >> 5) + 1; //side effect of how it is stored, as item_max 0 means no elements
-}
-
-uint cluster_get_range_clip_mask(uint i, uint z_min, uint z_max) {
-	int local_min = clamp(int(z_min) - int(i) * 32, 0, 31);
-	int mask_width = min(int(z_max) - int(z_min), 32 - local_min);
-	return bitfieldInsert(uint(0), uint(0xFFFFFFFF), local_min, mask_width);
-}
-
 float henyey_greenstein(float cos_theta, float g) {
 	const float k = 0.0795774715459; // 1 / (4 * PI)
 	return k * (1.0 - g * g) / (pow(1.0 + g * g - 2.0 * g * cos_theta, 1.5));
@@ -470,7 +455,7 @@ void main() {
 			uint item_from;
 			uint item_to;
 
-			cluster_get_item_range(cluster_omni_offset + params.max_cluster_element_count_div_32 + cluster_z, item_min, item_max, item_from, item_to);
+			cluster_get_item_range(cluster_buffer.data[cluster_omni_offset + params.max_cluster_element_count_div_32 + cluster_z], item_min, item_max, item_from, item_to);
 
 			for (uint i = item_from; i < item_to; i++) {
 				uint mask = cluster_buffer.data[cluster_omni_offset + i];
@@ -537,7 +522,7 @@ void main() {
 			uint item_from;
 			uint item_to;
 
-			cluster_get_item_range(cluster_spot_offset + params.max_cluster_element_count_div_32 + cluster_z, item_min, item_max, item_from, item_to);
+			cluster_get_item_range(cluster_buffer.data[cluster_spot_offset + params.max_cluster_element_count_div_32 + cluster_z], item_min, item_max, item_from, item_to);
 
 			for (uint i = item_from; i < item_to; i++) {
 				uint mask = cluster_buffer.data[cluster_spot_offset + i];
@@ -602,7 +587,7 @@ void main() {
 			uint item_from;
 			uint item_to;
 
-			cluster_get_item_range(cluster_area_offset + params.max_cluster_element_count_div_32 + cluster_z, item_min, item_max, item_from, item_to);
+			cluster_get_item_range(cluster_buffer.data[cluster_area_offset + params.max_cluster_element_count_div_32 + cluster_z], item_min, item_max, item_from, item_to);
 
 			for (uint i = item_from; i < item_to; i++) {
 				uint mask = cluster_buffer.data[cluster_area_offset + i];
