@@ -170,8 +170,9 @@ bool sc_cluster_has_reflection_probe() {
 	return ((sc_packed_1() >> 11) & 1U) != 0;
 }
 
-bool sc_has_directional_light() {
-	return ((sc_packed_1() >> 12) & 1U) != 0;
+uint sc_directional_light_count(uint count) {
+	uint mode = (sc_packed_1() >> 12) & 3U;
+	return mode < 2u ? mode : min(count, 8u);
 }
 
 float sc_luminance_multiplier() {
