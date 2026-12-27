@@ -134,7 +134,7 @@ public:
 				uint32_t cluster_has_omni_light : 1;
 				uint32_t cluster_has_spot_light : 1;
 				uint32_t cluster_has_reflection_probe : 1;
-				uint32_t has_directional_light : 1;
+				uint32_t directional_light_mode : 2;
 			};
 		};
 

@@ -2340,7 +2340,8 @@ void fragment_shader(in SceneData scene_data) {
 	direct_specular_light += specular_light_interp.rgb * f0;
 #endif
 
-	if (sc_has_directional_light()) {
+	uint directional_count = sc_directional_light_count(scene_data.directional_light_count);
+	if (directional_count != 0u) {
 		// Do shadow and lighting in two passes to reduce register pressure.
 #ifndef SHADOWS_DISABLED
 		uint shadow0 = 0;
@@ -2375,10 +2376,7 @@ void fragment_shader(in SceneData scene_data) {
 			// Only process the first light's shadow for vertex lighting.
 			for (uint i = 0; i < 1; i++) {
 #else
-		for (uint i = 0; i < 8; i++) {
-			if (i >= scene_data.directional_light_count) {
-				break;
-			}
+		for (uint i = 0; i < directional_count; i++) {
 #endif
 
 				if (!bool(directional_lights.data[i].mask & instances.data[instance_index].layer_mask)) {
@@ -2630,10 +2628,7 @@ void fragment_shader(in SceneData scene_data) {
 
 #ifndef USE_VERTEX_LIGHTING
 
-		for (uint i = 0; i < 8; i++) {
-			if (i >= scene_data.directional_light_count) {
-				break;
-			}
+		for (uint i = 0; i < directional_count; i++) {
 
 			if (!bool(directional_lights.data[i].mask & instances.data[instance_index].layer_mask)) {
 				continue; //not masked
