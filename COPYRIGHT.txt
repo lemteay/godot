@@ -123,6 +123,16 @@ Copyright: 2020, Manuel Prandini
  2007-2014, Juan Linietsky, Ariel Manzur
 License: Expat
 
+Files: modules/terrain_3d/upstream/src/*
+Comment: Terrain3D
+Copyright: 2023-2026, Cory Petkovsek, Roope Palmroos, and Contributors
+License: Expat
+
+Files: modules/terrain_3d/upstream/godot-cpp/*
+Comment: godot-cpp
+Copyright: 2017-present, Godot Engine contributors
+License: Expat
+
 Files: platform/android/java/editor/src/main/java/com/android/*
 Comment: The Android Open Source Project
 Copyright: 2016-2020, The Android Open Source Project

@@ -33,6 +33,7 @@
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/extension/gdextension.h"
+#include "core/extension/gdextension_manager.h"
 #include "core/io/dir_access.h"
 #include "core/os/os.h"
 #include "core/version.h"
@@ -320,6 +321,9 @@ Error GDExtensionLibraryLoader::parse_gdextension_file(const String &p_path) {
 	}
 
 	entry_symbol = config->get_value("configuration", "entry_symbol");
+	if (GDExtensionManager::get_singleton()->has_builtin_extension(entry_symbol)) {
+		return ERR_SKIP;
+	}
 
 	uint32_t compatibility_minimum[3] = { 0, 0, 0 };
 	if (config->has_section_key("configuration", "compatibility_minimum")) {

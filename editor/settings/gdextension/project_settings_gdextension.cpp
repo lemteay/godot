@@ -86,6 +86,9 @@ void ProjectSettingsGDExtension::_update_extension_tree() {
 	GDExtensionManager *gdext_man = GDExtensionManager::get_singleton();
 	const Vector<String> extensions = gdext_man->get_loaded_extensions();
 	for (const String &extension_path : extensions) {
+		if (extension_path.begins_with("libgodot://")) {
+			continue; // Function-based extensions have no project configuration file.
+		}
 		const Ref<GDExtension> gdextension = gdext_man->get_extension(extension_path);
 		ERR_CONTINUE(gdextension.is_null());
 		TreeItem *item = extension_list->create_item(root);

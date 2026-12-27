@@ -40,6 +40,7 @@ class GDExtensionManager : public Object {
 
 	int32_t level = -1;
 	HashMap<String, Ref<GDExtension>> gdextension_map;
+	HashMap<String, GDExtensionInitializationFunction> builtin_extensions;
 	HashMap<String, String> gdextension_class_icon_paths;
 
 	bool startup_callback_called = false;
@@ -89,6 +90,9 @@ public:
 #endif
 
 	static GDExtensionManager *get_singleton();
+
+	void register_builtin_extension(const String &p_entry_symbol, GDExtensionInitializationFunction p_init_func);
+	bool has_builtin_extension(const String &p_entry_symbol) const { return builtin_extensions.has(p_entry_symbol); }
 
 	void load_extensions();
 	void reload_extensions();

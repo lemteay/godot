@@ -1,0 +1,70 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+import sys
+from pathlib import Path
+
+Import("env", "env_modules")
+
+cpp = Dir("upstream/godot-cpp")
+if not Path(cpp.abspath, "binding_generator.py").is_file():
+    print("Terrain3D requires git submodule update --init --recursive modules/terrain_3d/upstream")
+    Exit(1)
+
+sys.path.insert(0, cpp.abspath)
+from binding_generator import _generate_bindings, _get_file_list
+from build_profile import generate_trimmed_api
+from doc_source_generator import generate_doc_source
+
+sys.path.pop(0)
+
+# Use the same bindings as upstream, limited to the classes used by Terrain3D.
+bits = "32" if "32" in env["arch"] else "64"
+output = Dir("#bin/terrain_3d/" + bits)
+api_file = cpp.File("gdextension/extension_api.json")
+profile = File("build_profile.json")
+
+
+def generate_bindings(target, source, env):
+    api = generate_trimmed_api(source[0].abspath, source[1].abspath)
+    _generate_bindings(api, source[0].abspath, True, bits, env["precision"], output.abspath)
+
+
+api = generate_trimmed_api(api_file.abspath, profile.abspath)
+bindings = env.CommandNoCache(
+    _get_file_list(api, output.abspath, headers=True, sources=True),
+    [api_file, profile, cpp.File("binding_generator.py"), cpp.File("build_profile.py")],
+    env.Run(generate_bindings),
+)
+
+# Only the engine-facing wrapper uses Godot headers and GODOT_MODULE.
+env_modules.add_source_files(env.modules_sources, "register_types.cpp")
+terrain = env.Clone()
+terrain.disable_warnings()
+terrain.Append(CPPDEFINES=["GDEXTENSION", ("GDE_EXPORT", "")])
+terrain.Prepend(CPPPATH=[cpp.Dir("gdextension"), cpp.Dir("include"), output.Dir("gen/include"), Dir("upstream/src")])
+
+sources = [f for f in bindings if f.name.endswith(".cpp")]
+for folder in ["src", "src/classes", "src/core", "src/variant"]:
+    sources += Glob("upstream/godot-cpp/" + folder + "/*.cpp")
+sources += Glob("upstream/src/*.cpp", exclude=["upstream/src/unit_testing.cpp", "upstream/src/register_types.cpp"])
+
+
+def generate_editor_registration(target, source, env):
+    # Keep the doc data initializer in the entry point's translation unit.
+    # A standalone object with only static initializers is discarded by the linker.
+    generate_doc_source(target[0].abspath, source)
+    with open(target[0].abspath, "a", encoding="utf-8") as registration:
+        registration.write('#include "register_types.cpp"\n')
+
+
+if env.editor_build:
+    sources += env.CommandNoCache(
+        output.File("editor_registration.gen.cpp"),
+        Glob("upstream/doc/doc_classes/*.xml") + [cpp.File("doc_source_generator.py")],
+        env.Run(generate_editor_registration),
+    )
+else:
+    sources.append(File("upstream/src/register_types.cpp"))
+
+terrain.add_source_files(env.modules_sources, sources)

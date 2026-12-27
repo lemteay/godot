@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/extension/gdextension_library_loader.h"
+#include "core/extension/gdextension_manager.h"
 #include "editor/export/editor_export_plugin.h"
 
 class GDExtensionExportPlugin : public EditorExportPlugin {
@@ -90,6 +91,9 @@ void GDExtensionExportPlugin::_export_file(const String &p_path, const String &p
 	ERR_FAIL_COND_MSG(!config->has_section_key("configuration", "entry_symbol"), "Failed to export GDExtension file, missing entry symbol: " + p_path);
 
 	String entry_symbol = config->get_value("configuration", "entry_symbol");
+	if (GDExtensionManager::get_singleton()->has_builtin_extension(entry_symbol)) {
+		return;
+	}
 
 	HashSet<String> all_archs;
 	all_archs.insert("x86_32");

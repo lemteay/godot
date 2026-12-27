@@ -225,6 +225,10 @@ GDExtensionManager::LoadStatus GDExtensionManager::unload_extension(const String
 		return LOAD_STATUS_NOT_LOADED;
 	}
 
+	if (p_path.begins_with("libgodot://") && has_builtin_extension(p_path.trim_prefix("libgodot://"))) {
+		return LOAD_STATUS_NEEDS_RESTART;
+	}
+
 	Ref<GDExtension> extension = gdextension_map[p_path];
 
 	LoadStatus status = _unload_extension_internal(extension);
@@ -326,9 +330,23 @@ void GDExtensionManager::_reload_all_scripts() {
 }
 #endif // TOOLS_ENABLED
 
+void GDExtensionManager::register_builtin_extension(const String &p_entry_symbol, GDExtensionInitializationFunction p_init_func) {
+	ERR_FAIL_COND(level >= 0);
+	ERR_FAIL_NULL(p_init_func);
+	ERR_FAIL_COND(builtin_extensions.has(p_entry_symbol));
+	builtin_extensions.insert(p_entry_symbol, p_init_func);
+}
+
 void GDExtensionManager::load_extensions() {
 	if (Engine::get_singleton()->is_recovery_mode_hint()) {
 		return;
+	}
+
+	// Modules register before the GDExtension interface is ready. Load their
+	// entry points here so they follow the normal initialization lifecycle.
+	for (const KeyValue<String, GDExtensionInitializationFunction> &entry : builtin_extensions) {
+		LoadStatus status = load_extension_from_function("libgodot://" + entry.key, &entry.value);
+		ERR_CONTINUE_MSG(status == LOAD_STATUS_FAILED, vformat("Error loading built-in extension '%s'.", entry.key));
 	}
 
 	Ref<FileAccess> f = FileAccess::open(GDExtension::get_extension_list_config_file(), FileAccess::READ);
