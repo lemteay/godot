@@ -522,6 +522,13 @@ void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 	if (s.vertex_buffer.is_valid()) {
 		RD::get_singleton()->free_rid(s.vertex_buffer); // Clears arrays as dependency automatically, including all versions.
 	}
+	if (s.dynamic_vertex_buffer.is_valid()) {
+		RD::get_singleton()->free_rid(s.dynamic_vertex_buffer);
+		s.dynamic_vertex_buffer = RID();
+	}
+	s.dynamic_last_change = 0;
+	s.dynamic_current_buffer = 0;
+	s.dynamic_previous_buffer = 0;
 	if (s.attribute_buffer.is_valid()) {
 		RD::get_singleton()->free_rid(s.attribute_buffer);
 	}
@@ -575,12 +582,35 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL(mesh);
 	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_surface, mesh->surface_count);
-	ERR_FAIL_COND(mesh->surfaces[p_surface]->vertex_buffer.is_null());
+	Mesh::Surface *s = mesh->surfaces[p_surface];
+	ERR_FAIL_COND(s->vertex_buffer.is_null());
 
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
-	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->vertex_buffer, p_offset, data_size, r);
+	bool uses_motion_vectors = (RSG::viewport->get_num_viewports_with_motion_vectors() > 0) || (RendererCompositorStorage::get_singleton()->get_num_compositor_effects_with_motion_vectors() > 0);
+	if (uses_motion_vectors && p_offset == 0 && s->vertex_buffer_size > 0 && data_size <= s->vertex_buffer_size) {
+		if (s->dynamic_vertex_buffer.is_null()) {
+			s->dynamic_vertex_buffer = RD::get_singleton()->vertex_buffer_create(s->vertex_buffer_size, Vector<uint8_t>());
+			RD::get_singleton()->buffer_copy(s->vertex_buffer, s->dynamic_vertex_buffer, 0, 0, s->vertex_buffer_size);
+			s->dynamic_current_buffer = 0;
+			s->dynamic_previous_buffer = 0;
+		}
+		// SceneTree::_process() uploads before RenderingServerDefault::_draw() calls begin_frame() (frame++).
+		uint64_t next_frame = RSG::rasterizer->get_frame_number() + 1;
+		if (s->dynamic_last_change != next_frame) {
+			bool contiguous = (s->dynamic_last_change != 0) && (next_frame > s->dynamic_last_change) && ((next_frame - s->dynamic_last_change) <= 2);
+			uint32_t prev_idx = s->dynamic_current_buffer;
+			s->dynamic_current_buffer ^= 1;
+			s->dynamic_previous_buffer = contiguous ? prev_idx : s->dynamic_current_buffer;
+			s->dynamic_last_change = next_frame;
+		}
+		RID target_buf = (s->dynamic_current_buffer == 1) ? s->dynamic_vertex_buffer : s->vertex_buffer;
+		RD::get_singleton()->buffer_update(target_buf, p_offset, data_size, r);
+	} else {
+		RID target_buf = (s->dynamic_current_buffer == 1 && s->dynamic_vertex_buffer.is_valid()) ? s->dynamic_vertex_buffer : s->vertex_buffer;
+		RD::get_singleton()->buffer_update(target_buf, p_offset, data_size, r);
+	}
 }
 
 void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
@@ -626,7 +656,8 @@ RID MeshStorage::mesh_surface_get_vertex_buffer_rd_rid(RID p_mesh, int p_surface
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL_V(mesh, RID());
 	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, RID());
-	return mesh->surfaces[p_surface]->vertex_buffer;
+	Mesh::Surface *s = mesh->surfaces[p_surface];
+	return (s->dynamic_current_buffer == 1 && s->dynamic_vertex_buffer.is_valid()) ? s->dynamic_vertex_buffer : s->vertex_buffer;
 }
 
 RID MeshStorage::mesh_surface_get_attribute_buffer_rd_rid(RID p_mesh, int p_surface) const {
@@ -678,7 +709,8 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 	RenderingServerTypes::SurfaceData sd;
 	sd.format = s.format;
 	if (s.vertex_buffer.is_valid()) {
-		sd.vertex_data = RD::get_singleton()->buffer_get_data(s.vertex_buffer);
+		RID active_buf = (s.dynamic_current_buffer == 1 && s.dynamic_vertex_buffer.is_valid()) ? s.dynamic_vertex_buffer : s.vertex_buffer;
+		sd.vertex_data = RD::get_singleton()->buffer_get_data(active_buf);
 		// When using an uncompressed buffer with normals, but without tangents, we have to trim the padding.
 		if (!(s.format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) && (s.format & RSE::ARRAY_FORMAT_NORMAL) && !(s.format & RSE::ARRAY_FORMAT_TANGENT)) {
 			sd.vertex_data.resize(sd.vertex_data.size() - sizeof(uint16_t) * 2);
@@ -1505,7 +1537,7 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask(Mesh::Surface::V
 				case RSE::ARRAY_VERTEX:
 				case RSE::ARRAY_NORMAL:
 					offset = i == RSE::ARRAY_NORMAL ? position_stride * s->vertex_count : 0;
-					buffer = mis != nullptr ? mis->vertex_buffer[p_current_buffer] : s->vertex_buffer;
+					buffer = mis != nullptr ? mis->vertex_buffer[p_current_buffer] : ((p_current_buffer == 1 && s->dynamic_vertex_buffer.is_valid()) ? s->dynamic_vertex_buffer : s->vertex_buffer);
 					break;
 				case RSE::ARRAY_TANGENT:
 					buffer = mesh_default_rd_buffers[i];
@@ -1538,6 +1570,8 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask(Mesh::Surface::V
 			if (i == RSE::ARRAY_VERTEX || i == RSE::ARRAY_NORMAL || i == RSE::ARRAY_TANGENT) {
 				if (mis && buffer != mesh_default_rd_buffers[i]) {
 					buffers.push_back(mis->vertex_buffer[p_previous_buffer]);
+				} else if (!mis && buffer != mesh_default_rd_buffers[i] && s->dynamic_vertex_buffer.is_valid()) {
+					buffers.push_back((p_previous_buffer == 1) ? s->dynamic_vertex_buffer : s->vertex_buffer);
 				} else {
 					buffers.push_back(buffer);
 				}

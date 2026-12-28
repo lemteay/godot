@@ -81,7 +81,11 @@ private:
 
 			uint32_t vertex_count = 0;
 			RID vertex_buffer;
+			RID dynamic_vertex_buffer; // Lazily allocated second vertex buffer for CPU-updated motion vectors.
 			uint32_t vertex_buffer_size = 0;
+			uint64_t dynamic_last_change = 0;
+			uint32_t dynamic_current_buffer = 0; // 0 = vertex_buffer, 1 = dynamic_vertex_buffer
+			uint32_t dynamic_previous_buffer = 0;
 
 			RID attribute_buffer;
 			uint32_t attribute_buffer_size = 0;
@@ -513,8 +517,25 @@ public:
 		}
 	}
 
+	_FORCE_INLINE_ bool mesh_has_dynamic_motion_vectors(RID p_mesh) const {
+		const Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+		if (!mesh) {
+			return false;
+		}
+		uint64_t frame = RSG::rasterizer->get_frame_number();
+		for (uint32_t i = 0; i < mesh->surface_count; i++) {
+			const Mesh::Surface *s = mesh->surfaces[i];
+			if (s && s->dynamic_vertex_buffer.is_valid() && frame == s->dynamic_last_change) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	_FORCE_INLINE_ void mesh_surface_get_vertex_arrays_and_format(void *p_surface, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format) {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		uint32_t current_buffer = s->dynamic_current_buffer;
+		uint32_t previous_buffer = (p_input_motion_vectors && s->dynamic_vertex_buffer.is_valid() && (RSG::rasterizer->get_frame_number() == s->dynamic_last_change)) ? s->dynamic_previous_buffer : current_buffer;
 
 		s->version_lock.lock();
 
@@ -523,6 +544,10 @@ public:
 		for (uint32_t i = 0; i < s->version_count; i++) {
 			if (s->versions[i].input_mask != p_input_mask || s->versions[i].input_motion_vectors != p_input_motion_vectors || s->versions[i].point_size_emulated != p_point_size_emulated) {
 				// Find the version that matches the inputs required.
+				continue;
+			}
+			if (s->versions[i].current_buffer != current_buffer || s->versions[i].previous_buffer != previous_buffer) {
+				// Find the version that corresponds to the correct dynamic ping-pong buffers.
 				continue;
 			}
 
@@ -537,7 +562,7 @@ public:
 		s->version_count++;
 		s->versions = (Mesh::Surface::Version *)memrealloc(s->versions, sizeof(Mesh::Surface::Version) * s->version_count);
 
-		_mesh_surface_generate_version_for_input_mask(s->versions[version], s, p_input_mask, p_input_motion_vectors, p_point_size_emulated);
+		_mesh_surface_generate_version_for_input_mask(s->versions[version], s, p_input_mask, p_input_motion_vectors, p_point_size_emulated, nullptr, current_buffer, previous_buffer);
 
 		r_vertex_format = s->versions[version].vertex_format;
 		r_vertex_array_rd = s->versions[version].vertex_array;
@@ -553,6 +578,10 @@ public:
 
 		MeshInstance::Surface *mis = &mi->surfaces[p_surface_index];
 		Mesh::Surface *s = mesh->surfaces[p_surface_index];
+		if (mis->vertex_buffer[0].is_null()) {
+			mesh_surface_get_vertex_arrays_and_format(s, p_input_mask, p_input_motion_vectors, p_point_size_emulated, r_vertex_array_rd, r_vertex_format);
+			return;
+		}
 		uint32_t current_buffer = mis->current_buffer;
 
 		// Using the previous buffer is only allowed if the surface was updated this frame and motion vectors are required.
