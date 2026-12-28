@@ -73,6 +73,10 @@ uint sc_packed_2() {
 
 #endif
 
+bool sc_omni_lights_unshadowed() {
+	return false;
+}
+
 bool sc_use_light_projector() {
 	return ((sc_packed_0() >> 0) & 1U) != 0;
 }

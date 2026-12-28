@@ -2303,6 +2303,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		// Specialize on presence, never on the number of clustered objects in view.
 		// Empty lists then cost neither a cluster lookup nor a subgroup reduction.
 		base_specialization.cluster_has_omni_light = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_OMNI_LIGHT) != 0;
+		base_specialization.omni_lights_unshadowed = base_specialization.cluster_has_omni_light && !light_storage->has_omni_shadows();
 		base_specialization.cluster_has_spot_light = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_SPOT_LIGHT) != 0;
 		base_specialization.cluster_has_area_light = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_AREA_LIGHT) != 0;
 		base_specialization.cluster_has_reflection_probe = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_REFLECTION_PROBE) != 0;

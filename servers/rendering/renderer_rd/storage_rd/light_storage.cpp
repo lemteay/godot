@@ -736,6 +736,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 	r_positional_light_count = 0;
 
 	omni_light_count = 0;
+	omni_shadows = false;
 	spot_light_count = 0;
 	area_light_count = 0;
 	uint32_t directional_contact_shadows_count = 0;
@@ -903,6 +904,8 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 					}
 				}
 
+				// Keep the same pipeline while a shadow fades or waits for atlas space.
+				omni_shadows |= p_using_shadows && light->shadow;
 				omni_light_sort[omni_light_count].light_instance = light_instance;
 				omni_light_sort[omni_light_count].light = light;
 				omni_light_sort[omni_light_count].depth = distance;

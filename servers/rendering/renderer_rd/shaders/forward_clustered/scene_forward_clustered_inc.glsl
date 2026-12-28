@@ -175,6 +175,10 @@ uint sc_directional_light_count(uint count) {
 	return mode < 2u ? mode : min(count, 8u);
 }
 
+bool sc_omni_lights_unshadowed() {
+	return ((sc_packed_1() >> 14) & 1U) != 0;
+}
+
 float sc_luminance_multiplier() {
 	// Not used in clustered renderer but we share some code with the mobile renderer that requires this.
 	return 1.0;
