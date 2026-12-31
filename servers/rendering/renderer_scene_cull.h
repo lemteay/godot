@@ -1095,6 +1095,7 @@ public:
 			uint32_t caster_mask;
 			struct Cascade {
 				Frustum frustum;
+				Rect2 receiver_uv;
 
 				Projection projection;
 				Transform3D transform;
