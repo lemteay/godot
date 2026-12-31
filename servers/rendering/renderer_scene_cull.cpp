@@ -2402,6 +2402,9 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			cull.shadows[p_shadow_index].cascades[i].bias_scale = (z_max - z_min_cam);
 			cull.shadows[p_shadow_index].cascades[i].range_begin = z_max - z_vec.dot(p_cam_transform.origin);
 			cull.shadows[p_shadow_index].cascades[i].uv_scale = uv_scale;
+			// The stable shadow projection encloses a sphere. Only the tighter
+			// projection of the receiver frustum will actually be sampled.
+			cull.shadows[p_shadow_index].cascades[i].receiver_uv = Rect2(Vector2(x_min - x_min_cam, y_min - y_min_cam) * uv_scale, Vector2(x_max - x_min, y_max - y_min) * uv_scale);
 		}
 	}
 }
@@ -3522,6 +3525,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 				}
 				render_shadow_data[max_shadows_used].light = cull.shadows[i].light_instance;
 				render_shadow_data[max_shadows_used].pass = j;
+				render_shadow_data[max_shadows_used].receiver_uv = c.receiver_uv;
 				render_shadow_data[max_shadows_used].instances.merge_unordered(scene_cull_result.directional_shadows[i].cascade_geometry_instances[j]);
 				max_shadows_used++;
 			}

@@ -281,6 +281,7 @@ public:
 	virtual void voxel_gi_set_quality(RSE::VoxelGIQuality) = 0;
 
 	struct RenderShadowData {
+		Rect2 receiver_uv;
 		RID light;
 		int pass = 0;
 		PagedArray<RenderGeometryInstance *> instances;
