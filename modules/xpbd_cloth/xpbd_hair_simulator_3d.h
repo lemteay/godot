@@ -158,6 +158,19 @@ private:
 	LocalVector<float> seg_radius;
 	LocalVector<Vector3> lambda_bend_vec;
 
+	// Reusable per-step scratch buffers (avoid per-frame heap allocations).
+	LocalVector<Vector3> sub_col_a;
+	LocalVector<Vector3> sub_col_b;
+	LocalVector<Vector3> sub_col_va;
+	LocalVector<Vector3> sub_col_vb;
+	LocalVector<Vector3> sub_col_mid;
+	LocalVector<Vector3> sub_col_nrm;
+	LocalVector<float> sub_col_r;
+	LocalVector<float> sub_col_bound_r;
+	LocalVector<Quaternion> sub_root_q;
+	LocalVector<Vector3> writeback_root_origin;
+	LocalVector<float> particle_damp_exp;
+
 	// Frame / temporal state.
 	XPBDStep scheduler;
 	bool state_initialized = false;

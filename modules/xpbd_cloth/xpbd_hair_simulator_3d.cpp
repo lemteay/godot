@@ -97,12 +97,14 @@ static _FORCE_INLINE_ Quaternion _xpbd_hair_from_to_rotation(const Vector3 &p_fr
 		Vector3 ortho = (Math::abs(p_from.x) < 0.9f) ? Vector3(1.0f, 0.0f, 0.0f) : Vector3(0.0f, 1.0f, 0.0f);
 		return Quaternion(p_from.cross(ortho).normalized(), Math::PI);
 	}
-	Vector3 axis = p_from.cross(p_to);
-	float axis_len_sq = axis.length_squared();
-	if (axis_len_sq < 1e-12f) {
+	Vector3 c = p_from.cross(p_to);
+	float w = 1.0f + d;
+	float norm_sq = c.x * c.x + c.y * c.y + c.z * c.z + w * w;
+	if (norm_sq < 1e-12f) {
 		return Quaternion();
 	}
-	return Quaternion(axis / Math::sqrt(axis_len_sq), Math::acos(CLAMP(d, -1.0f, 1.0f)));
+	float inv_norm = 1.0f / Math::sqrt(norm_sq);
+	return Quaternion(c.x * inv_norm, c.y * inv_norm, c.z * inv_norm, w * inv_norm);
 }
 
 static _FORCE_INLINE_ void _xpbd_hair_capsule_query(
@@ -289,6 +291,18 @@ void XPBDHairSimulator3D::clear() {
 	seg_gravity.clear();
 	seg_radius.clear();
 	lambda_bend_vec.clear();
+
+	sub_col_a.clear();
+	sub_col_b.clear();
+	sub_col_va.clear();
+	sub_col_vb.clear();
+	sub_col_mid.clear();
+	sub_col_nrm.clear();
+	sub_col_r.clear();
+	sub_col_bound_r.clear();
+	sub_root_q.clear();
+	writeback_root_origin.clear();
+	particle_damp_exp.clear();
 
 	scheduler.reset_clock();
 	state_initialized = false;
@@ -1234,18 +1248,41 @@ void XPBDHairSimulator3D::_writeback_pose(Skeleton3D *p_skeleton) {
 		return;
 	}
 	int bone_count = p_skeleton->get_bone_count();
+	uint32_t chain_count = chains.size();
+	if (sub_root_q.size() < chain_count) {
+		sub_root_q.resize(chain_count);
+	}
+	if (writeback_root_origin.size() < chain_count) {
+		writeback_root_origin.resize(chain_count);
+	}
+
+	// Read all chain root parent orientations and root origins BEFORE mutating any bone poses
+	// so Skeleton3D does not repeatedly recompute dirty subtrees per hair joint.
+	for (uint32_t c = 0; c < chain_count; c++) {
+		const Chain &ch = chains[c];
+		if (ch.root_parent_bone >= 0 && ch.root_parent_bone < bone_count) {
+			sub_root_q[c] = p_skeleton->get_bone_global_pose(ch.root_parent_bone).basis.orthonormalized().get_rotation_quaternion().normalized();
+		} else {
+			sub_root_q[c] = Quaternion();
+		}
+		if (ch.root_bone >= 0 && ch.root_bone < bone_count) {
+			writeback_root_origin[c] = p_skeleton->get_bone_global_pose(ch.root_bone).origin;
+		} else {
+			writeback_root_origin[c] = pos[ch.p_start];
+		}
+	}
+
 	const Vector3 *pos_ptr = pos.ptr();
-	const Vector3 *fwd_ptr = forward_vec.ptr();
+	const Vector3 *anim_dir_ptr = anim_dir_in_parent.ptr();
 	const Quaternion *anim_q_ptr = anim_local_rot.ptr();
+	const float *rest_len_ptr = rest_lengths.ptr();
 	Quaternion *prev_rot_ptr = prev_bone_rot.ptr();
 	Quaternion *last_local_ptr = last_local_rot.ptr();
 
-	for (uint32_t c = 0; c < chains.size(); c++) {
+	for (uint32_t c = 0; c < chain_count; c++) {
 		const Chain &ch = chains[c];
-		Quaternion parent_q;
-		if (ch.root_parent_bone >= 0 && ch.root_parent_bone < bone_count) {
-			parent_q = p_skeleton->get_bone_global_pose(ch.root_parent_bone).basis.orthonormalized().get_rotation_quaternion().normalized();
-		}
+		Quaternion parent_q = sub_root_q[c];
+		Vector3 bone_origin = writeback_root_origin[c];
 
 		for (int k = 0; k < ch.seg_count; k++) {
 			int bone = ch.bones[k];
@@ -1254,25 +1291,28 @@ void XPBDHairSimulator3D::_writeback_pose(Skeleton3D *p_skeleton) {
 			}
 			int s_idx = ch.seg_start + k;
 			int tip_p = ch.p_start + k + 1;
+			float rlen = rest_len_ptr[s_idx];
 
-			Vector3 bone_origin = p_skeleton->get_bone_global_pose(bone).origin;
 			Vector3 to_v = pos_ptr[tip_p] - bone_origin;
 			float to_len_sq = to_v.length_squared();
 			Quaternion base_q = (parent_q * anim_q_ptr[s_idx]).normalized();
+			Vector3 from_v = parent_q.xform(anim_dir_ptr[s_idx]);
 			if (to_len_sq < 1e-12f) {
 				last_local_ptr[s_idx] = anim_q_ptr[s_idx];
+				p_skeleton->set_bone_pose_rotation(bone, anim_q_ptr[s_idx]);
 				parent_q = base_q;
+				bone_origin += from_v * rlen;
 				continue;
 			}
 			to_v /= Math::sqrt(to_len_sq);
-			Vector3 from_v = base_q.xform(fwd_ptr[s_idx]).normalized();
 			Quaternion q_ft = _xpbd_hair_from_to_rotation(from_v, to_v, prev_rot_ptr[s_idx]);
 			prev_rot_ptr[s_idx] = q_ft;
 			Quaternion target_global_q = (q_ft * base_q).normalized();
-			Quaternion local_rot = get_local_pose_rotation(p_skeleton, bone, target_global_q);
+			Quaternion local_rot = (parent_q.inverse() * target_global_q).normalized();
 			last_local_ptr[s_idx] = local_rot;
 			p_skeleton->set_bone_pose_rotation(bone, local_rot);
 			parent_q = target_global_q;
+			bone_origin += to_v * rlen;
 		}
 	}
 }
@@ -1375,7 +1415,6 @@ void XPBDHairSimulator3D::_process_modification(double p_delta) {
 	const float *p_grav_ptr = particle_gravity.ptr();
 	const Vector3 *anim_dir_ptr = anim_dir_in_parent.ptr();
 	const Quaternion *anim_q_ptr = anim_local_rot.ptr();
-	const Vector3 *fwd_ptr = forward_vec.ptr();
 	const float *rest_len_ptr = rest_lengths.ptr();
 	const float *seg_stiff_ptr = seg_stiffness.ptr();
 	Vector3 *lam_bend_ptr = lambda_bend_vec.ptr();
@@ -1607,51 +1646,73 @@ void XPBDHairSimulator3D::_process_modification(double p_delta) {
 	const LayerSepLink *sep_ptr = n_sep > 0 ? layer_sep_links.ptr() : nullptr;
 	ColliderEntry *col_ptr = n_col > 0 ? colliders.ptr() : nullptr;
 
-	// Temporary per-substep interpolated collider cache on stack/member? Keep local small arrays.
-	LocalVector<Vector3> sub_col_a;
-	LocalVector<Vector3> sub_col_b;
-	LocalVector<Vector3> sub_col_va;
-	LocalVector<Vector3> sub_col_vb;
-	LocalVector<Vector3> sub_col_nrm;
-	LocalVector<float> sub_col_r;
-	if (n_col > 0) {
+	// Reuse member scratch buffers to avoid per-frame heap allocations.
+	if ((int)sub_col_a.size() < n_col) {
 		sub_col_a.resize(n_col);
 		sub_col_b.resize(n_col);
 		sub_col_va.resize(n_col);
 		sub_col_vb.resize(n_col);
+		sub_col_mid.resize(n_col);
 		sub_col_nrm.resize(n_col);
 		sub_col_r.resize(n_col);
+		sub_col_bound_r.resize(n_col);
 	}
-
-	LocalVector<Quaternion> sub_root_q;
-	sub_root_q.resize(chains.size());
+	uint32_t n_chains = chains.size();
+	if (sub_root_q.size() < n_chains) {
+		sub_root_q.resize(n_chains);
+	}
+	if ((int)particle_damp_exp.size() < np) {
+		particle_damp_exp.resize(np);
+	}
 
 	int iters = MAX(1, constraint_iterations);
 	float inv_substeps = 1.0f / float(actual_substeps);
 	float lat_stiff_safe = MAX(lateral_stiffness, 0.01f);
 	float damp_l = (edge_damping > 0.0f) ? MIN(0.35f, 1.0f - Math::exp(-edge_damping * h)) : 0.0f;
 	float damp_t = (neighbor_damping > 0.0f) ? MIN(0.25f, 1.0f - Math::exp(-neighbor_damping * h)) : 0.0f;
+	float sep_rate = (layer_separation_strength > 0.0f) ? (1.0f - Math::exp(-layer_separation_strength * 18.0f * h)) : 0.0f;
+
+	float *p_damp_exp_ptr = particle_damp_exp.ptr();
+	for (int i = 0; i < np; i++) {
+		p_damp_exp_ptr[i] = Math::exp(-CLAMP(p_drag_ptr[i] * damping_scale, 0.0f, 30.0f) * h);
+	}
+
+	Vector3 *sub_a_ptr = n_col > 0 ? sub_col_a.ptr() : nullptr;
+	Vector3 *sub_b_ptr = n_col > 0 ? sub_col_b.ptr() : nullptr;
+	Vector3 *sub_va_ptr = n_col > 0 ? sub_col_va.ptr() : nullptr;
+	Vector3 *sub_vb_ptr = n_col > 0 ? sub_col_vb.ptr() : nullptr;
+	Vector3 *sub_mid_ptr = n_col > 0 ? sub_col_mid.ptr() : nullptr;
+	Vector3 *sub_nrm_ptr = n_col > 0 ? sub_col_nrm.ptr() : nullptr;
+	float *sub_r_ptr = n_col > 0 ? sub_col_r.ptr() : nullptr;
+	float *sub_br_ptr = n_col > 0 ? sub_col_bound_r.ptr() : nullptr;
 
 	for (int s = 0; s < actual_substeps; s++) {
 		float alpha = float(s + 1) * inv_substeps;
 		float alpha_prev = float(s) * inv_substeps;
 
-		// Interpolate colliders for this substep.
+		// Interpolate colliders & bounding spheres for this substep.
 		for (int k = 0; k < n_col; k++) {
 			const ColliderEntry &ce = col_ptr[k];
 			Vector3 a_prev = ce.prev_a.lerp(ce.curr_a, alpha_prev);
 			Vector3 b_prev = ce.prev_b.lerp(ce.curr_b, alpha_prev);
 			Vector3 a_sub = ce.prev_a.lerp(ce.curr_a, alpha);
 			Vector3 b_sub = ce.prev_b.lerp(ce.curr_b, alpha);
-			sub_col_a[k] = a_sub;
-			sub_col_b[k] = b_sub;
-			sub_col_va[k] = a_sub - a_prev;
-			sub_col_vb[k] = b_sub - b_prev;
-			sub_col_r[k] = Math::lerp(ce.prev_r, ce.curr_r, alpha);
-			if (ce.type == COLLIDER_PLANE) {
+			float r_sub = Math::lerp(ce.prev_r, ce.curr_r, alpha);
+			sub_a_ptr[k] = a_sub;
+			sub_b_ptr[k] = b_sub;
+			sub_va_ptr[k] = a_sub - a_prev;
+			sub_vb_ptr[k] = b_sub - b_prev;
+			sub_r_ptr[k] = r_sub;
+			if (ce.type == COLLIDER_CAPSULE) {
+				sub_mid_ptr[k] = (a_sub + b_sub) * 0.5f;
+				sub_br_ptr[k] = (b_sub - a_sub).length() * 0.5f + r_sub;
+			} else if (ce.type == COLLIDER_SPHERE) {
+				sub_mid_ptr[k] = a_sub;
+				sub_br_ptr[k] = r_sub;
+			} else {
 				Vector3 n = ce.prev_nrm.lerp(ce.curr_nrm, alpha);
 				float n_len_sq = n.length_squared();
-				sub_col_nrm[k] = (n_len_sq > 1e-12f) ? (n / Math::sqrt(n_len_sq)) : Vector3(0.0f, 1.0f, 0.0f);
+				sub_nrm_ptr[k] = (n_len_sq > 1e-12f) ? (n / Math::sqrt(n_len_sq)) : Vector3(0.0f, 1.0f, 0.0f);
 			}
 		}
 
@@ -1713,7 +1774,7 @@ void XPBDHairSimulator3D::_process_modification(double p_delta) {
 					}
 				}
 
-				float damp_exp = Math::exp(-CLAMP(p_drag_ptr[p] * damping_scale, 0.0f, 30.0f) * h);
+				float damp_exp = p_damp_exp_ptr[p];
 				float root_follow = 1.0f / (1.0f + 0.35f * float(j - 1));
 				Vector3 v_ref = v_root * root_follow;
 				Vector3 v_un = vel_ptr[p] + accel * h;
@@ -1811,8 +1872,7 @@ void XPBDHairSimulator3D::_process_modification(double p_delta) {
 						}
 
 						Quaternion base_q = (parent_q * anim_q_ptr[s_idx]).normalized();
-						Vector3 from_dir = base_q.xform(fwd_ptr[s_idx]).normalized();
-						parent_q = (_xpbd_hair_from_to_rotation(from_dir, to_dir, Quaternion()) * base_q).normalized();
+						parent_q = (_xpbd_hair_from_to_rotation(target_dir, to_dir, Quaternion()) * base_q).normalized();
 					} else {
 						parent_q = (parent_q * anim_q_ptr[s_idx]).normalized();
 					}
@@ -1884,12 +1944,18 @@ void XPBDHairSimulator3D::_process_modification(double p_delta) {
 							float pen = 0.0f;
 
 							if (ce.type == COLLIDER_CAPSULE) {
+								if (!ce.inside) {
+									float br = sub_br_ptr[ci] + threshold;
+									if ((pred_ptr[p] - sub_mid_ptr[ci]).length_squared() >= br * br) {
+										continue;
+									}
+								}
 								float t_seg = 0.0f;
-								float r_sub = sub_col_r[ci];
-								_xpbd_hair_capsule_query(pred_ptr[p], sub_col_a[ci], sub_col_b[ci], r_sub, ce.inside, sdf, nrm, t_seg);
+								float r_sub = sub_r_ptr[ci];
+								_xpbd_hair_capsule_query(pred_ptr[p], sub_a_ptr[ci], sub_b_ptr[ci], r_sub, ce.inside, sdf, nrm, t_seg);
 								if (sdf < threshold) {
 									hit = true;
-									dx_col = sub_col_va[ci].lerp(sub_col_vb[ci], t_seg);
+									dx_col = sub_va_ptr[ci].lerp(sub_vb_ptr[ci], t_seg);
 									if (!ce.inside && sdf < 0.0f) {
 										Vector3 a_prev = ce.prev_a.lerp(ce.curr_a, alpha_prev);
 										Vector3 b_prev = ce.prev_b.lerp(ce.curr_b, alpha_prev);
@@ -1899,7 +1965,7 @@ void XPBDHairSimulator3D::_process_modification(double p_delta) {
 										float t_prev = 0.0f;
 										_xpbd_hair_capsule_query(pos_ptr[p], a_prev, b_prev, r_prev, false, sdf_prev, nrm_prev, t_prev);
 										if (sdf_prev >= -0.012f && nrm.dot(nrm_prev) < 0.0f) {
-											Vector3 q_axis = sub_col_a[ci].lerp(sub_col_b[ci], t_seg);
+											Vector3 q_axis = sub_a_ptr[ci].lerp(sub_b_ptr[ci], t_seg);
 											Vector3 target_p = q_axis + nrm_prev * (r_sub + threshold);
 											nrm = nrm_prev;
 											pen = (target_p - pred_ptr[p]).dot(nrm);
@@ -1914,19 +1980,25 @@ void XPBDHairSimulator3D::_process_modification(double p_delta) {
 									}
 								}
 							} else if (ce.type == COLLIDER_SPHERE) {
-								_xpbd_hair_sphere_query(pred_ptr[p], sub_col_a[ci], sub_col_r[ci], ce.inside, sdf, nrm);
+								if (!ce.inside) {
+									float br = sub_br_ptr[ci] + threshold;
+									if ((pred_ptr[p] - sub_mid_ptr[ci]).length_squared() >= br * br) {
+										continue;
+									}
+								}
+								_xpbd_hair_sphere_query(pred_ptr[p], sub_a_ptr[ci], sub_r_ptr[ci], ce.inside, sdf, nrm);
 								if (sdf < threshold) {
 									hit = true;
-									dx_col = sub_col_va[ci];
+									dx_col = sub_va_ptr[ci];
 									pen = threshold - sdf;
 									pred_ptr[p] += nrm * pen;
 								}
 							} else {
-								nrm = sub_col_nrm[ci];
-								sdf = (pred_ptr[p] - sub_col_a[ci]).dot(nrm);
+								nrm = sub_nrm_ptr[ci];
+								sdf = (pred_ptr[p] - sub_a_ptr[ci]).dot(nrm);
 								if (sdf < threshold) {
 									hit = true;
-									dx_col = sub_col_va[ci];
+									dx_col = sub_va_ptr[ci];
 									pen = threshold - sdf;
 									pred_ptr[p] += nrm * pen;
 								}
@@ -1955,6 +2027,10 @@ void XPBDHairSimulator3D::_process_modification(double p_delta) {
 					for (int k = 0; k < ch.seg_count; k++) {
 						int p0 = ch.p_start + k;
 						int p1 = p0 + 1;
+						Vector3 seg_mid = (pred_ptr[p0] + pred_ptr[p1]) * 0.5f;
+						float seg_half = (pred_ptr[p1] - pred_ptr[p0]).length() * 0.5f;
+						float r_pair_max = MAX(p_rad_ptr[p0], p_rad_ptr[p1]);
+						float seg_pad = seg_half + r_pair_max + collision_margin;
 						for (int m = 0; m < cc; m++) {
 							const ChainColliderRef &cr = cref_ptr[m];
 							int ci = cr.col_idx;
@@ -1962,19 +2038,23 @@ void XPBDHairSimulator3D::_process_modification(double p_delta) {
 							if (ce.type != COLLIDER_CAPSULE || ce.inside) {
 								continue;
 							}
+							float br = sub_br_ptr[ci] + seg_pad;
+							if ((seg_mid - sub_mid_ptr[ci]).length_squared() >= br * br) {
+								continue;
+							}
 							float s_seg = 0.0f;
 							float t_cap = 0.0f;
-							_xpbd_hair_seg_seg_closest(pred_ptr[p0], pred_ptr[p1], sub_col_a[ci], sub_col_b[ci], s_seg, t_cap);
+							_xpbd_hair_seg_seg_closest(pred_ptr[p0], pred_ptr[p1], sub_a_ptr[ci], sub_b_ptr[ci], s_seg, t_cap);
 							if (s_seg <= 0.02f || s_seg >= 0.98f) {
 								continue;
 							}
 							Vector3 q_hair = pred_ptr[p0] + (pred_ptr[p1] - pred_ptr[p0]) * s_seg;
-							Vector3 q_cap = sub_col_a[ci] + (sub_col_b[ci] - sub_col_a[ci]) * t_cap;
+							Vector3 q_cap = sub_a_ptr[ci] + (sub_b_ptr[ci] - sub_a_ptr[ci]) * t_cap;
 							float r0 = cr.augmented ? MIN(p_rad_ptr[p0], 0.022f) : p_rad_ptr[p0];
 							float r1 = cr.augmented ? MIN(p_rad_ptr[p1], 0.022f) : p_rad_ptr[p1];
 							float r_hair = Math::lerp(r0, r1, s_seg);
 							float eff_margin = MIN(collision_margin, r_hair * 0.10f);
-							float r_sub = sub_col_r[ci];
+							float r_sub = sub_r_ptr[ci];
 							float threshold = r_sub + r_hair + eff_margin;
 							Vector3 diff = q_hair - q_cap;
 							float dist_sq = diff.length_squared();
@@ -1986,7 +2066,7 @@ void XPBDHairSimulator3D::_process_modification(double p_delta) {
 							if (dist > 1e-6f) {
 								nrm = diff / dist;
 							} else {
-								Vector3 ab = sub_col_b[ci] - sub_col_a[ci];
+								Vector3 ab = sub_b_ptr[ci] - sub_a_ptr[ci];
 								Vector3 fb = (Math::abs(ab.x) < 0.9f) ? Vector3(1.0f, 0.0f, 0.0f) : Vector3(0.0f, 1.0f, 0.0f);
 								nrm = (ab.length_squared() > 1e-12f) ? ab.cross(fb).normalized() : Vector3(0.0f, 1.0f, 0.0f);
 							}
@@ -2015,7 +2095,7 @@ void XPBDHairSimulator3D::_process_modification(double p_delta) {
 								float w1 = s_eff * s_eff * inv_m_ptr[p1];
 								float w_sum = w0 + w1;
 								if (w_sum > 1e-8f) {
-									Vector3 dx_col = sub_col_va[ci].lerp(sub_col_vb[ci], t_cap);
+									Vector3 dx_col = sub_va_ptr[ci].lerp(sub_vb_ptr[ci], t_cap);
 									float v_col_out = CLAMP(dx_col.dot(nrm) * inv_h * collision_velocity_transfer, 0.0f, max_collision_velocity);
 									if (inv_m_ptr[p0] > 0.0f) {
 										pred_ptr[p0] += nrm * (pen * (1.0f - s_eff) * inv_m_ptr[p0] / w_sum);
@@ -2029,6 +2109,9 @@ void XPBDHairSimulator3D::_process_modification(double p_delta) {
 									if (v_col_out > col_v_allow_ptr[p1]) {
 										col_v_allow_ptr[p1] = v_col_out;
 									}
+									seg_mid = (pred_ptr[p0] + pred_ptr[p1]) * 0.5f;
+									seg_half = (pred_ptr[p1] - pred_ptr[p0]).length() * 0.5f;
+									seg_pad = seg_half + r_pair_max + collision_margin;
 								}
 							}
 						}
@@ -2071,8 +2154,7 @@ void XPBDHairSimulator3D::_process_modification(double p_delta) {
 					if (w_p <= 0.0f) {
 						continue;
 					}
-					float rate = 1.0f - Math::exp(-layer_separation_strength * 18.0f * h);
-					float push = MIN(0.003f, w_n * w_d * w_p * rate * (link.rest_sep - d_out));
+					float push = MIN(0.003f, w_n * w_d * w_p * sep_rate * (link.rest_sep - d_out));
 					if (push > 0.0f) {
 						pred_ptr[link.out_p] += n_unit * push;
 						col_hit_flag_ptr[link.out_p] = 1;
@@ -2099,21 +2181,23 @@ void XPBDHairSimulator3D::_process_modification(double p_delta) {
 
 			// Part 3: Post-4f tangent-preserving collision-on-sphere projection (zero re-penetration + zero stretch).
 			if (n_col > 0) {
-				for (int pass = 0; pass < 2; pass++) {
-					for (uint32_t c = 0; c < chains.size(); c++) {
-						const Chain &ch = chains[c];
-						int cc = (int)ch.collider_refs.size();
-						if (cc == 0) {
-							continue;
-						}
-						const ChainColliderRef *cref_ptr = ch.collider_refs.ptr();
+				for (uint32_t c = 0; c < n_chains; c++) {
+					const Chain &ch = chains[c];
+					int cc = (int)ch.collider_refs.size();
+					if (cc == 0) {
+						continue;
+					}
+					const ChainColliderRef *cref_ptr = ch.collider_refs.ptr();
+					for (int pass = 0; pass < 2; pass++) {
+						bool chain_hit = false;
+						bool prev_moved = false;
 						for (int k = 0; k < ch.seg_count; k++) {
 							int p0 = ch.p_start + k;
 							int p1 = p0 + 1;
 							float rlen = rest_len_ptr[ch.seg_start + k];
 
-							// Re-enforce exact segment length if p0 moved on previous joint k-1.
-							{
+							// Re-enforce exact segment length only if p0 moved on previous joint k-1.
+							if (prev_moved) {
 								Vector3 d = pred_ptr[p1] - pred_ptr[p0];
 								float len_sq = d.length_squared();
 								if (len_sq > 1e-12f) {
@@ -2122,6 +2206,8 @@ void XPBDHairSimulator3D::_process_modification(double p_delta) {
 									pred_ptr[p1] = pred_ptr[p0] + Vector3(0.0f, -rlen, 0.0f);
 								}
 							}
+							bool cur_moved = prev_moved;
+							float r_pair_max = MAX(p_rad_ptr[p0], p_rad_ptr[p1]);
 
 							for (int m = 0; m < cc; m++) {
 								const ChainColliderRef &cr = cref_ptr[m];
@@ -2131,34 +2217,43 @@ void XPBDHairSimulator3D::_process_modification(double p_delta) {
 								float eff_margin = MIN(collision_margin, p_r1 * 0.10f);
 								float threshold = p_r1 + eff_margin;
 
+								if (!ce.inside && ce.type != COLLIDER_PLANE) {
+									float max_reach = (ce.type == COLLIDER_CAPSULE) ? (r_pair_max + collision_margin + rlen) : threshold;
+									float br = sub_br_ptr[ci] + max_reach;
+									if ((pred_ptr[p1] - sub_mid_ptr[ci]).length_squared() >= br * br) {
+										continue;
+									}
+								}
+
 								float sdf = 0.0f;
 								Vector3 nrm;
 								float pen = 0.0f;
 								if (ce.type == COLLIDER_CAPSULE) {
 									float t_seg = 0.0f;
-									_xpbd_hair_capsule_query(pred_ptr[p1], sub_col_a[ci], sub_col_b[ci], sub_col_r[ci], ce.inside, sdf, nrm, t_seg);
+									_xpbd_hair_capsule_query(pred_ptr[p1], sub_a_ptr[ci], sub_b_ptr[ci], sub_r_ptr[ci], ce.inside, sdf, nrm, t_seg);
 									pen = threshold - sdf;
 								} else if (ce.type == COLLIDER_SPHERE) {
-									_xpbd_hair_sphere_query(pred_ptr[p1], sub_col_a[ci], sub_col_r[ci], ce.inside, sdf, nrm);
+									_xpbd_hair_sphere_query(pred_ptr[p1], sub_a_ptr[ci], sub_r_ptr[ci], ce.inside, sdf, nrm);
 									pen = threshold - sdf;
 								} else {
-									nrm = sub_col_nrm[ci];
-									sdf = (pred_ptr[p1] - sub_col_a[ci]).dot(nrm);
+									nrm = sub_nrm_ptr[ci];
+									sdf = (pred_ptr[p1] - sub_a_ptr[ci]).dot(nrm);
 									pen = threshold - sdf;
 								}
 
-								// For non-inside capsules, also check interior segment closest point.
-								if (ce.type == COLLIDER_CAPSULE && !ce.inside) {
+								// For non-inside capsules, also check interior segment closest point
+								// (skipped via triangle inequality when p1 is farther than rlen + r_max + margin).
+								if (ce.type == COLLIDER_CAPSULE && !ce.inside && sdf < r_pair_max + collision_margin + rlen) {
 									float s_seg = 0.0f;
 									float t_cap = 0.0f;
-									_xpbd_hair_seg_seg_closest(pred_ptr[p0], pred_ptr[p1], sub_col_a[ci], sub_col_b[ci], s_seg, t_cap);
+									_xpbd_hair_seg_seg_closest(pred_ptr[p0], pred_ptr[p1], sub_a_ptr[ci], sub_b_ptr[ci], s_seg, t_cap);
 									if (s_seg > 0.05f && s_seg < 0.95f) {
 										Vector3 q_hair = pred_ptr[p0] + (pred_ptr[p1] - pred_ptr[p0]) * s_seg;
-										Vector3 q_cap = sub_col_a[ci] + (sub_col_b[ci] - sub_col_a[ci]) * t_cap;
+										Vector3 q_cap = sub_a_ptr[ci] + (sub_b_ptr[ci] - sub_a_ptr[ci]) * t_cap;
 										float r0 = cr.augmented ? MIN(p_rad_ptr[p0], 0.022f) : p_rad_ptr[p0];
 										float r_hair = Math::lerp(r0, p_r1, s_seg);
 										float m_seg = MIN(collision_margin, r_hair * 0.10f);
-										float thr_seg = sub_col_r[ci] + r_hair + m_seg;
+										float thr_seg = sub_r_ptr[ci] + r_hair + m_seg;
 										Vector3 diff = q_hair - q_cap;
 										float dist_sq = diff.length_squared();
 										if (dist_sq < thr_seg * thr_seg) {
@@ -2168,7 +2263,7 @@ void XPBDHairSimulator3D::_process_modification(double p_delta) {
 												if (dist > 1e-6f) {
 													nrm = diff / dist;
 												} else {
-													Vector3 ab = sub_col_b[ci] - sub_col_a[ci];
+													Vector3 ab = sub_b_ptr[ci] - sub_a_ptr[ci];
 													Vector3 fb = (Math::abs(ab.x) < 0.9f) ? Vector3(1.0f, 0.0f, 0.0f) : Vector3(0.0f, 1.0f, 0.0f);
 													nrm = (ab.length_squared() > 1e-12f) ? ab.cross(fb).normalized() : Vector3(0.0f, 1.0f, 0.0f);
 												}
@@ -2197,8 +2292,14 @@ void XPBDHairSimulator3D::_process_modification(double p_delta) {
 										}
 									}
 									col_hit_flag_ptr[p1] = 1;
+									cur_moved = true;
+									chain_hit = true;
 								}
 							}
+							prev_moved = cur_moved;
+						}
+						if (!chain_hit) {
+							break;
 						}
 					}
 				}
