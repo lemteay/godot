@@ -76,6 +76,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	unshaded = false;
 	uses_vertex = false;
 	uses_position = false;
+	clips_shadow_pass = false;
 	uses_sss = false;
 	uses_transmittance = false;
 	uses_time = false;
@@ -203,6 +204,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	uses_depth_texture = gen_code.uses_depth_texture;
 	uses_normal_texture = gen_code.uses_normal_roughness_texture;
 	uses_vertex_time = gen_code.uses_vertex_time;
+	clips_shadow_pass = gen_code.clips_shadow_pass && uses_position && !uses_point_size;
 	uses_fragment_time = gen_code.uses_fragment_time;
 	uses_normal |= uses_normal_map;
 	uses_normal |= uses_bent_normal_map;

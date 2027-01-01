@@ -1567,6 +1567,43 @@ ShaderLanguage::DataType ShaderCompiler::_get_global_shader_uniform_type(const S
 	return (ShaderLanguage::DataType)RS::global_shader_uniform_type_get_shader_datatype(gvt);
 }
 
+// Some outline passes move every vertex outside the clip volume for shadows.
+// Only prove this for a straight-line vertex() ending in
+// POSITION = IN_SHADOW_PASS ? <constant vec4> : <visible position>.
+static bool _clips_shadow_pass(const SL::ShaderNode *p_shader) {
+	const SL::ShaderNode::Function *vertex = p_shader->functions.getptr(SNAME("vertex"));
+	if (!vertex || !vertex->function->body) {
+		return false;
+	}
+	const List<SL::Node *> &statements = vertex->function->body->statements;
+	if (statements.is_empty() || statements.back()->get()->type != SL::Node::NODE_TYPE_OPERATOR) {
+		return false;
+	}
+
+	const SL::OperatorNode *assign = static_cast<const SL::OperatorNode *>(statements.back()->get());
+	if (assign->op != SL::OP_ASSIGN || assign->arguments[0]->type != SL::Node::NODE_TYPE_VARIABLE || assign->arguments[1]->type != SL::Node::NODE_TYPE_OPERATOR) {
+		return false;
+	}
+	const SL::VariableNode *target = static_cast<const SL::VariableNode *>(assign->arguments[0]);
+	const SL::OperatorNode *value = static_cast<const SL::OperatorNode *>(assign->arguments[1]);
+	if (target->is_local || target->name != SNAME("POSITION") || value->op != SL::OP_SELECT_IF || value->arguments[0]->type != SL::Node::NODE_TYPE_VARIABLE || value->arguments[1]->type != SL::Node::NODE_TYPE_CONSTANT) {
+		return false;
+	}
+	const SL::VariableNode *condition = static_cast<const SL::VariableNode *>(value->arguments[0]);
+	const SL::ConstantNode *position = static_cast<const SL::ConstantNode *>(value->arguments[1]);
+	if (condition->is_local || condition->name != SNAME("IN_SHADOW_PASS") || position->datatype != SL::TYPE_VEC4 || position->values.size() != 4) {
+		return false;
+	}
+	for (const SL::Node *statement : statements) {
+		if (statement->type == SL::Node::NODE_TYPE_CONTROL_FLOW || statement->type == SL::Node::NODE_TYPE_BLOCK) {
+			return false; // A return could bypass the final assignment.
+		}
+	}
+	// Pancaking may clamp Z. Require clipping on a lateral plane.
+	const float w = position->values[3].real;
+	return w > 0.0f && (Math::abs(position->values[0].real) > w || Math::abs(position->values[1].real) > w);
+}
+
 Error ShaderCompiler::compile(RSE::ShaderMode p_mode, const String &p_code, IdentifierActions *p_actions, const String &p_path, GeneratedCode &r_gen_code) {
 	SL::ShaderCompileInfo info;
 	info.functions = ShaderTypes::get_singleton()->get_functions(p_mode);
@@ -1678,6 +1715,7 @@ Error ShaderCompiler::compile(RSE::ShaderMode p_mode, const String &p_code, Iden
 	fragment_varyings.clear();
 
 	shader = parser.get_shader();
+	r_gen_code.clips_shadow_pass = p_mode == RSE::SHADER_SPATIAL && _clips_shadow_pass(shader);
 	function = nullptr;
 	// Return value only relevant within nested calls.
 	_ALLOW_DISCARD_ _dump_node_code(shader, 1, r_gen_code, *p_actions, actions, false);
